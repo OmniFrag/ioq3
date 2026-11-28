@@ -958,6 +958,7 @@ int Key_GetCatcher( void );
 void Key_SetCatcher( int catcher );
 void LAN_LoadCachedServers( void );
 void LAN_RecentServer( const char *name, netadr_t adr, const char *expectedFingerprint );
+qboolean LAN_UpdateRecentKey( const char *address, const char *fingerprint );
 void LAN_LoadRecentServers( void );
 serverInfo_t *CL_GetServerList( int source, int **count, int *max );
 void CL_InitServerInfo( serverInfo_t *server, netadr_t *address );

@@ -2402,7 +2402,8 @@ is, so a mod's menu can't run it after a refused join
 =================
 */
 static void CL_AcceptKey_f( void ) {
-	char	address[NET_ADDRSTRMAXLEN], name[MAX_OSPATH], fingerprint[IDENT_FINGERPRINT_SIZE];
+	char		address[NET_ADDRSTRMAXLEN], name[MAX_OSPATH], fingerprint[IDENT_FINGERPRINT_SIZE];
+	qboolean	pinned = qfalse;
 
 	if ( Cmd_IsRestricted() ) {
 		Com_Printf( "acceptkey can't be run by game code or game content.\n" );
@@ -2422,6 +2423,7 @@ static void CL_AcceptKey_f( void ) {
 			Com_ForgetServerKey( name );
 		}
 		Com_ForgetServerKey( address );
+		LAN_UpdateRecentKey( address, NULL );
 		Com_Printf( "%s is no longer remembered by a key.\n", name[0] ? name : address );
 	} else {
 		Ident_Fingerprint( cls.acceptKey, fingerprint );
@@ -2429,10 +2431,16 @@ static void CL_AcceptKey_f( void ) {
 			Com_Printf( "Couldn't remember %s by the key %s.\n", name[0] ? name : address, fingerprint );
 			return;
 		}
+		pinned = LAN_UpdateRecentKey( address, fingerprint );
 		Com_Printf( "%s is remembered by the key %s now.\n", name[0] ? name : address, fingerprint );
 	}
-	// by the name it was dialed by, which reads as the address did
-	Cbuf_AddText( va( "connect \"%s\"\n", name[0] ? name : address ) );
+	// by the name it was dialed by, which reads as the address did; keep the
+	// updated pin when the server was pinned in cl_recentServers
+	if ( pinned ) {
+		Cbuf_AddText( va( "connect \"%s@%s\"\n", name[0] ? name : address, fingerprint ) );
+	} else {
+		Cbuf_AddText( va( "connect \"%s\"\n", name[0] ? name : address ) );
+	}
 }
 
 static qboolean CL_AcceptKeyActive( void ) {
@@ -2516,8 +2524,15 @@ qboolean CL_AcceptKeyKey( int key ) {
 		return qfalse;
 	}
 	ready = cls.realtime - cls.acceptPromptAt >= ACCEPTKEY_GUARD_MSEC;
-	if ( ready && ( key == 'y' || key == K_PAD0_Y ||
-		( key == K_MOUSE1 && cls.acceptCursorValid && CL_AcceptKeyHit( cls.acceptCursorX, cls.acceptCursorY ) ) ) ) {
+	if ( !ready ) {
+		if ( key == 'y' || key == K_PAD0_Y || key == K_ENTER || key == K_KP_ENTER ||
+			key == K_ESCAPE || key == K_MOUSE1 ) {
+			return qtrue;
+		}
+		return qfalse;
+	}
+	if ( key == 'y' || key == K_PAD0_Y ||
+		( key == K_MOUSE1 && cls.acceptCursorValid && CL_AcceptKeyHit( cls.acceptCursorX, cls.acceptCursorY ) ) ) {
 		cls.acceptPrompt = qfalse;
 		cls.acceptCursorValid = qfalse;
 		Cvar_Set( "com_errorMessage", "" );
@@ -4861,7 +4876,8 @@ static void CL_SessionDowngraded( netadr_t named, const char *why, qboolean devi
 	const char	*address, *name;
 	char		fingerprint[IDENT_FINGERPRINT_SIZE];
 	byte		known[IDENT_KEY_SIZE];
-	qboolean	byName;
+	qboolean	byName = qfalse;
+	qboolean	pinned = clc.expectedFingerprint[0] && clc.expectedRestricted;
 
 	if ( named.type == NA_WEB || named.type == NA_LOOPBACK ) {
 		return;
@@ -4869,12 +4885,16 @@ static void CL_SessionDowngraded( netadr_t named, const char *why, qboolean devi
 	address = NET_AdrToStringwPort( named );
 	name = NET_CompareAdr( named, clc.dialed ) ? clc.keyName : "";
 	if ( !CL_RememberedKey( name, address, known, &byName ) ) {
-		return;
+		if ( !pinned ) {
+			return;
+		}
+		Q_strncpyz( fingerprint, clc.expectedFingerprint, sizeof( fingerprint ) );
+	} else {
+		if ( byName ) {
+			address = name;
+		}
+		Ident_Fingerprint( known, fingerprint );
 	}
-	if ( byName ) {
-		address = name;
-	}
-	Ident_Fingerprint( known, fingerprint );
 	// this device's own fault, not the server's: nothing to accept
 	if ( !Com_DeviceKey() || devicesFault ) {
 		Com_Error( ERR_DROP, "This device has %s, so it can't join %s, which proved the key %s before, with the "
@@ -4884,7 +4904,7 @@ static void CL_SessionDowngraded( netadr_t named, const char *why, qboolean devi
 	// a private address, remembered by address alone, may be another
 	// network's server, a stock one too: it's joined plainly, said, and the
 	// key kept for the network that has it
-	if ( !byName && CL_AddressRepeats( named ) ) {
+	if ( !pinned && !byName && CL_AddressRepeats( named ) ) {
 		Com_Printf( "The server at %s, a private address, answered without the session, though one there proved the "
 			"key %s before, so it's joined plainly and that key is kept.\n", address, fingerprint );
 		return;
@@ -4952,6 +4972,22 @@ static qboolean CL_SessionKeyAccepted( netadr_t from, const byte key[IDENT_KEY_S
 			if ( !clc.numCandidates ) {
 				if ( hadCandidates ) {
 					Com_Error( ERR_DROP, "No address answered as the server asked for, so the connect stopped." );
+				}
+				// A restricted pin (e.g. from the Recent servers tab) offers
+				// /acceptkey so rotating a server's key doesn't lock the player
+				// out; explicit unrestricted links still hard-fail.
+				if ( clc.expectedRestricted && named.type != NA_WEB ) {
+					Q_strncpyz( cls.acceptAddress, NET_AdrToStringwPort( named ), sizeof( cls.acceptAddress ) );
+					Q_strncpyz( cls.acceptName, NET_CompareAdr( named, clc.dialed ) ? clc.keyName : "",
+						sizeof( cls.acceptName ) );
+					Com_Memcpy( cls.acceptKey, key, IDENT_KEY_SIZE );
+					cls.acceptKeyless = qfalse;
+					cls.acceptPrompt = qtrue;
+					cls.acceptPromptAt = cls.realtime;
+					cls.acceptCursorValid = qfalse;
+					Com_Error( ERR_DROP, "The server at %s has a new key (%s, was %s). If its owner didn't reinstall "
+						"or replace it, this may be a different server. /acceptkey trusts the new key.",
+						cls.acceptName[0] ? cls.acceptName : cls.acceptAddress, fingerprint, clc.expectedFingerprint );
 				}
 				Com_Error( ERR_DROP, "The server at %s answered with key %s, not %s, so the connect stopped.",
 					NET_AdrToStringwPort( from ), fingerprint, clc.expectedFingerprint );
@@ -5231,7 +5267,9 @@ void CL_ConnectionlessPacket( netadr_t from, msg_t *msg ) {
 		// an address remembered by a key, that answers without the
 		// session, stops the connect: /acceptkey forgets the key and
 		// connects plainly. A connect expecting a key passes over it
-		if ( !ofx && !clc.expectedFingerprint[0] ) {
+		if ( !ofx && ( !clc.expectedFingerprint[0] ||
+			( clc.expectedRestricted && !clc.numCandidates &&
+				CL_Dialed().type != NA_WEB && CL_Dialed().type != NA_LOOPBACK ) ) ) {
 			CL_SessionDowngraded( clc.numCandidates ? from : CL_Dialed(), "answered without the session", qfalse );
 		} else if ( !ofx ) {
 			if ( !Com_DeviceKey() ) {
