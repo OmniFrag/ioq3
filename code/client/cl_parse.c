@@ -435,8 +435,10 @@ void CL_SystemInfoChanged( void ) {
 			// (cl_webCentral) plays the base game alone: a mod's game code
 			// would run where every server played from that page keeps its
 			// files, so a server that switches to one is left, plainly
-			if ( cl_webCentral->string[0] && value[0] && Q_stricmp( value, com_basegame->string ) )
+			if ( cl_webCentral->string[0] && value[0] && Q_stricmp( value, com_basegame->string ) ) {
+				CL_LeavingElsewhere();
 				Com_Error( ERR_DROP, "%s runs a mod this page can't play yet. Play it on its own page.", cl_webCentral->string );
+			}
 
 			gameSet = qtrue;
 		}

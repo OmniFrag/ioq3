@@ -1576,6 +1576,10 @@ void CL_ErrorLeaving( int code ) {
 	CL_Leaving( code == ERR_DISCONNECT ? EXT_LEFT_OWN : code == ERR_SERVERDISCONNECT ? EXT_LEFT_DROPPED : EXT_LEFT_ERROR );
 }
 
+void CL_LeavingElsewhere( void ) {
+	CL_Leaving( EXT_LEFT_ELSEWHERE );
+}
+
 // the kinds a server's disconnect may name, by the names the page gets too
 void CL_DisconnectKind( const char *kind ) {
 	static const extLeft_t	named[] = { EXT_LEFT_KICKED, EXT_LEFT_BANNED, EXT_LEFT_SHUTDOWN };
@@ -2411,6 +2415,8 @@ static void CL_AcceptKey_f( void ) {
 	Q_strncpyz( address, cls.acceptAddress, sizeof( address ) );
 	Q_strncpyz( name, cls.acceptName, sizeof( name ) );
 	cls.acceptAddress[0] = '\0';
+	cls.acceptPrompt = qfalse;
+	cls.acceptCursorValid = qfalse;
 	if ( cls.acceptKeyless ) {
 		if ( name[0] ) {
 			Com_ForgetServerKey( name );
@@ -2427,6 +2433,102 @@ static void CL_AcceptKey_f( void ) {
 	}
 	// by the name it was dialed by, which reads as the address did
 	Cbuf_AddText( va( "connect \"%s\"\n", name[0] ? name : address ) );
+}
+
+static qboolean CL_AcceptKeyActive( void ) {
+	if ( !cls.acceptPrompt || !cls.acceptAddress[0] || clc.state != CA_DISCONNECTED ||
+		( Key_GetCatcher( ) & ( KEYCATCH_UI | KEYCATCH_CONSOLE ) ) != KEYCATCH_UI ) {
+		return qfalse;
+	}
+	if ( !Cvar_VariableString( "com_errorMessage" )[0] ) {
+		cls.acceptPrompt = qfalse;
+		return qfalse;
+	}
+	return qtrue;
+}
+
+#define ACCEPTKEY_GUARD_MSEC	500		// ignore reflex key/click taps right after the prompt appears
+
+static const char *CL_AcceptKeyButton( float rect[4] ) {
+	const char	*label = cls.acceptKeyless ? "[Y] FORGET KEY & CONNECT" : "[Y] TRUST NEW KEY & RECONNECT";
+	float		bw = (float)strlen( label ) * 10.0f + 28.0f;
+	float		bh = 26.0f;
+
+	rect[0] = ( SCREEN_WIDTH - bw ) * 0.5f;
+	rect[1] = 334.0f;
+	rect[2] = bw;
+	rect[3] = bh;
+	return label;
+}
+
+static qboolean CL_AcceptKeyHit( float cx, float cy ) {
+	float	rect[4];
+
+	CL_AcceptKeyButton( rect );
+	return cx >= rect[0] && cx <= rect[0] + rect[2] && cy >= rect[1] && cy <= rect[1] + rect[3];
+}
+
+void CL_AcceptKeyPointer( float x, float y ) {
+	int		area[4];
+	float	scale, xbias, ybias;
+
+	if ( !CL_AcceptKeyActive() ) {
+		return;
+	}
+	CL_GetSafeArea( area );
+	scale = MIN( area[2] / (float)SCREEN_WIDTH, area[3] / (float)SCREEN_HEIGHT );
+	if ( scale <= 0.0f ) {
+		return;
+	}
+	xbias = area[0] + 0.5f * ( area[2] - SCREEN_WIDTH * scale );
+	ybias = area[1] + 0.5f * ( area[3] - SCREEN_HEIGHT * scale );
+	cls.acceptCursorX = ( x - xbias ) / scale;
+	cls.acceptCursorY = ( y - ybias ) / scale;
+	cls.acceptCursorValid = qtrue;
+}
+
+void CL_AcceptKeyDraw( void ) {
+	float		rect[4];
+	const char	*label;
+	qboolean	hovered;
+	vec4_t		bg = { 0.14f, 0.04f, 0.04f, 0.92f };
+	vec4_t		bgHover = { 0.34f, 0.09f, 0.08f, 0.96f };
+	vec4_t		border = { 0.85f, 0.30f, 0.22f, 0.95f };
+	vec4_t		borderHover = { 1.0f, 0.72f, 0.36f, 1.0f };
+
+	if ( !CL_AcceptKeyActive() ) {
+		return;
+	}
+	label = CL_AcceptKeyButton( rect );
+	hovered = cls.acceptCursorValid && CL_AcceptKeyHit( cls.acceptCursorX, cls.acceptCursorY );
+	SCR_SetPlacement( PLACE_CENTER, PLACE_CENTER );
+	SCR_FillRect( rect[0] - 1.0f, rect[1] - 1.0f, rect[2] + 2.0f, rect[3] + 2.0f, hovered ? borderHover : border );
+	SCR_FillRect( rect[0], rect[1], rect[2], rect[3], hovered ? bgHover : bg );
+	SCR_DrawStringExt( (int)( rect[0] + 14.0f ), (int)( rect[1] + 8.0f ), 10.0f, label,
+		hovered ? colorYellow : colorWhite, qtrue, qtrue );
+	SCR_SetPlacement( PLACE_STRETCH, PLACE_STRETCH );
+}
+
+qboolean CL_AcceptKeyKey( int key ) {
+	qboolean	ready;
+
+	if ( !CL_AcceptKeyActive() ) {
+		return qfalse;
+	}
+	ready = cls.realtime - cls.acceptPromptAt >= ACCEPTKEY_GUARD_MSEC;
+	if ( ready && ( key == 'y' || key == K_PAD0_Y ||
+		( key == K_MOUSE1 && cls.acceptCursorValid && CL_AcceptKeyHit( cls.acceptCursorX, cls.acceptCursorY ) ) ) ) {
+		cls.acceptPrompt = qfalse;
+		cls.acceptCursorValid = qfalse;
+		Cvar_Set( "com_errorMessage", "" );
+		CL_AcceptKey_f();
+		return qtrue;
+	}
+	if ( key == K_ENTER || key == K_KP_ENTER || key == K_ESCAPE || key == K_MOUSE1 ) {
+		cls.acceptPrompt = qfalse;
+		cls.acceptCursorValid = qfalse;
+	}
+	return qfalse;
 }
 
 // the next word of a command as the server's tokenizer reads it
@@ -2592,6 +2694,9 @@ static void CL_ConnectBegin( const char *server ) {
 	// before another connect, never after
 	cls.acceptAddress[0] = '\0';
 	cls.acceptName[0] = clc.keyName[0] = '\0';
+	clc.expectedRestricted = qfalse;
+	cls.acceptPrompt = qfalse;
+	cls.acceptCursorValid = qfalse;
 
 	// fire a message off to the motd server
 	CL_RequestMotd();
@@ -2706,12 +2811,13 @@ CL_Connect_f
 ================
 */
 void CL_Connect_f( void ) {
-	char	server[MAX_OSPATH];
+	char	server[MAX_OSPATH], expected[IDENT_FINGERPRINT_SIZE];
+	char	*at;
 	int argc = Cmd_Argc();
 	netadrtype_t family = NA_UNSPEC;
 
 	if ( argc != 2 && argc != 3 ) {
-		Com_Printf( "usage: connect [-4|-6] server\n");
+		Com_Printf( "usage: connect [-4|-6] server[@fingerprint]\n");
 		return;	
 	}
 	
@@ -2729,7 +2835,17 @@ void CL_Connect_f( void ) {
 		Q_strncpyz( server, Cmd_Argv(2), sizeof( server ) );
 	}
 
-	// reconnect expects no key, as this doesn't
+	expected[0] = '\0';
+	at = strrchr( server, '@' );
+	if ( at ) {
+		if ( !Ident_ValidFingerprint( at + 1, expected ) ) {
+			Com_Printf( "Bad server key fingerprint\n" );
+			return;
+		}
+		*at = '\0';
+	}
+
+	// reconnect expects no key unless this connect names one
 	cl_reconnectAddress[0] = '\0';
 	cl_reconnectExpected[0] = '\0';
 
@@ -2750,6 +2866,15 @@ void CL_Connect_f( void ) {
 	cl_reconnectRestricted = Cmd_IsRestricted();
 	clc.dialed = clc.serverAddress;
 	CL_DialedName( server, clc.serverAddress, clc.keyName, sizeof( clc.keyName ) );
+	if ( expected[0] ) {
+		Q_strncpyz( clc.expectedFingerprint, expected, sizeof( clc.expectedFingerprint ) );
+		clc.expectedRestricted = cl_reconnectRestricted;
+		if ( !cl_reconnectRestricted ) {
+			Q_strncpyz( cl_reconnectExpected, expected, sizeof( cl_reconnectExpected ) );
+		}
+		clc.keyedReconnect = qtrue;
+		clc.giveUpAt = cls.realtime + RECONNECT_KEYED_MSEC;
+	}
 
 	Com_Printf( "%s resolved to %s\n", clc.servername, NET_AdrToStringwPort(clc.serverAddress));
 
@@ -4299,6 +4424,7 @@ void CL_InitServerInfo( serverInfo_t *server, netadr_t *address ) {
 	server->contentKnown = qfalse;
 	server->contentRequired = 0;
 	server->contentReady = qfalse;
+	server->expectedFingerprint[0] = '\0';
 }
 
 /*
@@ -4766,6 +4892,9 @@ static void CL_SessionDowngraded( netadr_t named, const char *why, qboolean devi
 	Q_strncpyz( cls.acceptAddress, NET_AdrToStringwPort( named ), sizeof( cls.acceptAddress ) );
 	Q_strncpyz( cls.acceptName, name, sizeof( cls.acceptName ) );
 	cls.acceptKeyless = qtrue;
+	cls.acceptPrompt = qtrue;
+	cls.acceptPromptAt = cls.realtime;
+	cls.acceptCursorValid = qfalse;
 	Com_Error( ERR_DROP, "The server at %s %s, though it proved the key %s before. If its owner didn't move it to a "
 		"server that can't, this may be a different server. /acceptkey forgets the key and connects plainly.",
 		address, why, fingerprint );
@@ -4794,30 +4923,42 @@ static qboolean CL_SessionKeyAccepted( netadr_t from, const byte key[IDENT_KEY_S
 	clc.keyAddress[0] = '\0';
 	if ( clc.expectedFingerprint[0] ) {
 		if ( !Q_stricmp( fingerprint, clc.expectedFingerprint ) ) {
-			if ( clc.numCandidates ) {
-				CL_CandidateChosen( from );
+			if ( !clc.expectedRestricted ) {
+				if ( clc.numCandidates ) {
+					CL_CandidateChosen( from );
+				}
+				// it replaces the address's remembered key once the session is
+				// up (CL_SessionUp)
+				clc.keyTrust = KEY_EXPECTED;
+				if ( from.type != NA_WEB ) {
+					Q_strncpyz( clc.keyAddress, NET_AdrToStringwPort( from ), sizeof( clc.keyAddress ) );
+				}
+				return qtrue;
 			}
-			// it replaces the address's remembered key once the session is
-			// up (CL_SessionUp)
-			clc.keyTrust = KEY_EXPECTED;
-			if ( from.type != NA_WEB ) {
-				Q_strncpyz( clc.keyAddress, NET_AdrToStringwPort( from ), sizeof( clc.keyAddress ) );
+			// restricted game code's pin narrows trust only: it matched, now
+			// fall through to the normal remembered-key rules so game code can
+			// never silently replace a remembered key or bypass /acceptkey
+		} else {
+			qboolean	hadCandidates = clc.numCandidates > 0;
+
+			Com_Printf( "%s answered with key %s, not %s, so it isn't the server asked for.\n",
+				NET_AdrToStringwPort( from ), fingerprint, clc.expectedFingerprint );
+			for ( i = 0; i < clc.numCandidates; i++ ) {
+				if ( NET_CompareAdr( from, clc.candidates[i].adr ) ) {
+					clc.candidates[i] = clc.candidates[--clc.numCandidates];
+					break;
+				}
 			}
-			return qtrue;
-		}
-		Com_Printf( "%s answered with key %s, not %s, so it isn't the server asked for.\n",
-			NET_AdrToStringwPort( from ), fingerprint, clc.expectedFingerprint );
-		for ( i = 0; i < clc.numCandidates; i++ ) {
-			if ( NET_CompareAdr( from, clc.candidates[i].adr ) ) {
-				clc.candidates[i] = clc.candidates[--clc.numCandidates];
-				break;
+			if ( !clc.numCandidates ) {
+				if ( hadCandidates ) {
+					Com_Error( ERR_DROP, "No address answered as the server asked for, so the connect stopped." );
+				}
+				Com_Error( ERR_DROP, "The server at %s answered with key %s, not %s, so the connect stopped.",
+					NET_AdrToStringwPort( from ), fingerprint, clc.expectedFingerprint );
 			}
+			CL_ChallengeAgain();
+			return qfalse;
 		}
-		if ( !clc.numCandidates ) {
-			Com_Error( ERR_DROP, "No address answered as the server asked for, so the connect stopped." );
-		}
-		CL_ChallengeAgain();
-		return qfalse;
 	}
 	// otherwise the key the address is remembered by, the one the player
 	// connected to, as a reply from elsewhere is taken too (a proxy's
@@ -4857,6 +4998,9 @@ static qboolean CL_SessionKeyAccepted( netadr_t from, const byte key[IDENT_KEY_S
 		return qtrue;
 	}
 	// another stops the connect, until the player trusts it
+	cls.acceptPrompt = qtrue;
+	cls.acceptPromptAt = cls.realtime;
+	cls.acceptCursorValid = qfalse;
 	Com_Error( ERR_DROP, "The server at %s has a new key (%s, was %s). If its owner didn't reinstall or replace it, "
 		"this may be a different server. /acceptkey trusts the new key.", byName ? clc.keyName : clc.keyAddress,
 		fingerprint, before );
@@ -5223,7 +5367,7 @@ void CL_ConnectionlessPacket( netadr_t from, msg_t *msg ) {
 
 		clc.state = CA_CONNECTED;
 		clc.lastPacketSentTime = -9999;		// send first packet immediately
-		LAN_RecentServer( clc.servername, clc.serverAddress );
+		LAN_RecentServer( clc.servername, clc.serverAddress, clc.expectedFingerprint );
 		CL_ContentServer();
 		return;
 	}

@@ -140,6 +140,39 @@ void Ident_Fingerprint( const byte key[IDENT_KEY_SIZE], char fingerprint[IDENT_F
 	fingerprint[used] = '\0';
 }
 
+qboolean Ident_ValidFingerprint( const char *s, char out[IDENT_FINGERPRINT_SIZE] ) {
+	char	norm[IDENT_FINGERPRINT_SIZE];
+	int		i;
+
+	if ( !s ) {
+		return qfalse;
+	}
+	for ( i = 0; i < IDENT_FINGERPRINT_SIZE - 1; i++ ) {
+		unsigned char	c = (unsigned char)s[i];
+
+		if ( ( i % 5 ) == 4 ) {
+			if ( c != '-' ) {
+				return qfalse;
+			}
+			norm[i] = '-';
+		} else if ( ( c >= '0' && c <= '9' ) || ( c >= 'a' && c <= 'f' ) ) {
+			norm[i] = (char)c;
+		} else if ( c >= 'A' && c <= 'F' ) {
+			norm[i] = (char)( c - 'A' + 'a' );
+		} else {
+			return qfalse;
+		}
+	}
+	if ( s[IDENT_FINGERPRINT_SIZE - 1] != '\0' ) {
+		return qfalse;
+	}
+	norm[IDENT_FINGERPRINT_SIZE - 1] = '\0';
+	if ( out ) {
+		Com_Memcpy( out, norm, sizeof( norm ) );
+	}
+	return qtrue;
+}
+
 qboolean Ident_KnownServer( const char *text, const char *address, byte key[IDENT_KEY_SIZE] ) {
 	int		length = (int)strlen( address );
 	char	hex[IDENT_HEX_SIZE];

@@ -223,8 +223,32 @@ are taken, as the client writes them, so this never waits for a name
 lookup
 ====================
 */
+// Split a cl_recentServers token ("[name@]address[#fingerprint]") in place.
+// Uses strrchr for '#' so an older name containing '#' still parses.
+static void LAN_SplitRecent( char *entry, char **name, char **address, char fp[IDENT_FINGERPRINT_SIZE] ) {
+	char	*hash, *at;
+
+	if ( fp ) {
+		fp[0] = '\0';
+	}
+	hash = strrchr( entry, '#' );
+	if ( hash && Ident_ValidFingerprint( hash + 1, fp ) ) {
+		*hash = '\0';
+	}
+	at = strchr( entry, '@' );
+	if ( at ) {
+		*at = '\0';
+		*name = entry;
+		*address = at + 1;
+	} else {
+		*name = entry;
+		*address = entry;
+	}
+}
+
 void LAN_LoadRecentServers( void ) {
-	char *p, *entry, *address;
+	char *p, *entry, *name, *address;
+	char fp[IDENT_FINGERPRINT_SIZE];
 
 	if ( cls.recentServersModified == cl_recentServers->modificationCount ) {
 		return;
@@ -233,14 +257,10 @@ void LAN_LoadRecentServers( void ) {
 	cls.numrecentservers = 0;
 	p = cl_recentServers->string;
 	while ( *( entry = COM_Parse( &p ) ) ) {
-		address = strchr( entry, '@' );
-		if ( address ) {
-			*address++ = '\0';
-		} else {
-			address = entry;
-		}
-		if ( LAN_IsNumericAddress( address ) ) {
-			LAN_AddServer( AS_RECENT, entry, address );
+		LAN_SplitRecent( entry, &name, &address, fp );
+		if ( LAN_IsNumericAddress( address ) && LAN_AddServer( AS_RECENT, name, address ) == 1 && fp[0] ) {
+			Q_strncpyz( cls.recentServers[cls.numrecentservers - 1].expectedFingerprint, fp,
+				sizeof( cls.recentServers[0].expectedFingerprint ) );
 		}
 	}
 }
@@ -250,13 +270,15 @@ void LAN_LoadRecentServers( void ) {
 LAN_RecentServer
 
 A server connect reached, first in cl_recentServers: by the name it was
-given and the address it resolved to. An older entry for the address
-goes, and the oldest past MAX_RECENT_SERVERS
+given, the address it resolved to, and optional "#fingerprint" when the
+join expected a key. An older entry for the address goes, and the oldest
+past MAX_RECENT_SERVERS
 ====================
 */
-void LAN_RecentServer( const char *name, netadr_t adr ) {
+void LAN_RecentServer( const char *name, netadr_t adr, const char *expectedFingerprint ) {
 	char list[MAX_CVAR_VALUE_STRING * 4], address[NET_ADDRSTRMAXLEN], given[MAX_QPATH];
-	char *p, *entry, *at;
+	char fp[IDENT_FINGERPRINT_SIZE], suffix[IDENT_FINGERPRINT_SIZE + 1];
+	char *p, *entry, *entryName, *entryAddr;
 	int kept = 1;
 
 	// nor a web connection's, whose id means nothing to the next page
@@ -264,31 +286,37 @@ void LAN_RecentServer( const char *name, netadr_t adr ) {
 		return;
 	}
 	Q_strncpyz( address, NET_AdrToStringwPort( adr ), sizeof( address ) );
+	suffix[0] = '\0';
+	if ( expectedFingerprint && Ident_ValidFingerprint( expectedFingerprint, fp ) ) {
+		Com_sprintf( suffix, sizeof( suffix ), "#%s", fp );
+	}
 	// joined again by its address alone, as a server browser joins one: the
 	// name it was given before stays
 	if ( !Q_stricmp( name, address ) ) {
 		p = cl_recentServers->string;
 		while ( *( entry = COM_Parse( &p ) ) ) {
-			at = strchr( entry, '@' );
-			if ( at && at != entry && !Q_stricmp( at + 1, address ) ) {
-				*at = '\0';
-				Q_strncpyz( given, entry, sizeof( given ) );
+			LAN_SplitRecent( entry, &entryName, &entryAddr, NULL );
+			if ( entryName != entryAddr && entryName[0] && !Q_stricmp( entryAddr, address ) ) {
+				Q_strncpyz( given, entryName, sizeof( given ) );
 				name = given;
 				break;
 			}
 		}
 	}
 	// a name that can't be parsed back, or the address itself, isn't kept
-	if ( !Q_stricmp( name, address ) || strlen( name ) >= MAX_QPATH || strpbrk( name, " \"@;\\" ) ) {
-		Q_strncpyz( list, address, sizeof( list ) );
+	if ( !Q_stricmp( name, address ) || strlen( name ) >= MAX_QPATH || strpbrk( name, " \"@#;\\" ) ) {
+		Com_sprintf( list, sizeof( list ), "%s%s", address, suffix );
 	} else {
-		Com_sprintf( list, sizeof( list ), "%s@%s", name, address );
+		Com_sprintf( list, sizeof( list ), "%s@%s%s", name, address, suffix );
 	}
 	// the client wrote each entry's address as it writes this one
 	p = cl_recentServers->string;
 	while ( kept < MAX_RECENT_SERVERS && *( entry = COM_Parse( &p ) ) ) {
-		at = strchr( entry, '@' );
-		if ( !Q_stricmp( at ? at + 1 : entry, address ) ) {
+		char	existing[MAX_STRING_CHARS];
+
+		Q_strncpyz( existing, entry, sizeof( existing ) );
+		LAN_SplitRecent( existing, &entryName, &entryAddr, NULL );
+		if ( !Q_stricmp( entryAddr, address ) ) {
 			continue;
 		}
 		if ( strlen( list ) + 1 + strlen( entry ) < sizeof( list ) ) {
@@ -354,6 +382,9 @@ static void LAN_GetServerInfo( int source, int n, char *buf, int buflen ) {
 		Info_SetValueForKey( info, "g_needpass", va("%i", server->g_needpass));
 		if ( server->g_humanplayers >= 0 ) {
 			Info_SetValueForKey( info, "g_humanplayers", va("%i", server->g_humanplayers));
+		}
+		if ( server->expectedFingerprint[0] ) {
+			Info_SetValueForKey( info, "key", server->expectedFingerprint );
 		}
 		CL_SetContentKeys( info, server->contentKnown, server->contentRequired, server->contentReady );
 		Q_strncpyz(buf, info, buflen);

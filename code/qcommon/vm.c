@@ -936,6 +936,7 @@ vm_t *VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 	// server's or a pak's, would run where every server played from that
 	// page keeps its files, so one asked for is refused, never searched for
 	if ( !linked && *Com_WebCentral() ) {
+		CL_LeavingElsewhere();
 		Com_Error( ERR_DROP, "%s needs game code this page can't run. Play it on its own page.", Com_WebCentral() );
 	}
 	if ( linked ) {

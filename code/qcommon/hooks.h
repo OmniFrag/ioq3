@@ -106,6 +106,7 @@ typedef enum {
 	EXT_LEFT_GAVE_UP_BACK,	// the wait for a restarting server to come back gave up
 	EXT_LEFT_CANCELED,		// the player ended a wait to rejoin or for the server to come back
 	EXT_LEFT_ERROR,			// any other error that ended the game
+	EXT_LEFT_ELSEWHERE,		// the shared web page can't run this server's mod or game code
 	EXT_LEFT_KINDS
 } extLeft_t;
 

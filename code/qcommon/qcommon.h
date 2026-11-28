@@ -2130,6 +2130,7 @@ void CL_NextDemoAfterError( int code );
 // and why it left, for the leave's report (hooks.h's clientLeft), unless
 // the client already said
 void CL_ErrorLeaving( int code );
+void CL_LeavingElsewhere( void );
 void CL_Shutdown(char *finalmsg, qboolean disconnect, qboolean quit);
 void CL_Frame( int msec );
 

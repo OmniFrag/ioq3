@@ -1546,7 +1546,7 @@ void CL_KeyDownEvent( int key, unsigned time )
 	// a key or click on the menu ends a reconnect's wait, and goes no
 	// further: the menu it reopens shows the server's own words for the
 	// next key to close, rather than taking this one a step further
-	if ( keys[key].repeats == 1 && CL_ReconnectKey( key ) ) {
+	if ( keys[key].repeats == 1 && ( CL_ReconnectKey( key ) || CL_AcceptKeyKey( key ) ) ) {
 		return;
 	}
 
@@ -1796,6 +1796,7 @@ The pointer's position, which only the engine extensions read
 ===================
 */
 void CL_PointerEvent( float x, float y ) {
+	CL_AcceptKeyPointer( x, y );
 	if ( CL_ExtensionsGetInput( ) ) {
 		Hooks_PointerEvent( x, y );
 	}
