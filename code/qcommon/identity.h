@@ -80,6 +80,9 @@ qboolean	Ident_CheckPurpose( const byte key[IDENT_KEY_SIZE], const char *purpose
 				const byte sig[IDENT_SIG_SIZE] );
 
 void		Ident_Fingerprint( const byte key[IDENT_KEY_SIZE], char fingerprint[IDENT_FINGERPRINT_SIZE] );
+// Whether s is a valid 24-character fingerprint ("xxxx-xxxx-xxxx-xxxx-xxxx");
+// writes the lowercase normalized form to out when non-NULL
+qboolean	Ident_ValidFingerprint( const char *s, char out[IDENT_FINGERPRINT_SIZE] );
 
 // The keys a client knows servers by (known_servers.txt), a line each:
 // "<address> <key in hex>". Ident_KnownServer finds an address's key in

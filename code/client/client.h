@@ -251,8 +251,9 @@ typedef struct {
 	int			numCandidates;
 	int			fastUntil, giveUpAt;
 	char		expectedFingerprint[IDENT_FINGERPRINT_SIZE];	// "" for none
+	qboolean	expectedRestricted;		// pin came from restricted game code: narrows trust only, never replaces a remembered key
 	qboolean	unprovenSaid;			// challengeResponse has said an answer proved no key
-	qboolean	keyedReconnect;			// a reconnect that wants a join's key (CL_Reconnect_f)
+	qboolean	keyedReconnect;			// a pinned connect or reconnect that wants a specific server key
 	// the server's content manifest, as connectResponse names it (ofm) or
 	// the last received, which the paks are checked against
 	// (download-protocol.md section 9.1, step 3)
@@ -415,6 +416,8 @@ typedef struct {
 	qboolean	contentKnown;
 	uint64_t	contentRequired;
 	qboolean	contentReady;
+	// expected server key fingerprint for pinned Recent entries ("" for none)
+	char		expectedFingerprint[IDENT_FINGERPRINT_SIZE];
 } serverInfo_t;
 
 // what a cgame's or ui's 2D extension calls keep, until it restarts
@@ -519,6 +522,10 @@ typedef struct {
 	byte		acceptKey[IDENT_KEY_SIZE];
 	qboolean	acceptKeyless;
 	char		acceptName[MAX_OSPATH];		// the name it was dialed by, or ""
+	qboolean	acceptPrompt;				// engine-owned button shown over the error screen
+	int			acceptPromptAt;				// cls.realtime when acceptPrompt opened (500 ms input guard)
+	qboolean	acceptCursorValid;			// true once CL_AcceptKeyPointer placed the cursor
+	float		acceptCursorX, acceptCursorY;
 	// the reconnect the client makes by itself, for a server that said it's
 	// restarting (CL_ReconnectAsked), or a connection its transport lost
 	// (CL_ReconnectLost)
@@ -678,6 +685,9 @@ const char *CL_ReconnectDropped( const char *kind );
 void CL_ReconnectStop( void );
 qboolean CL_ReconnectKey( int key );
 void CL_ReconnectDraw( void );
+qboolean CL_AcceptKeyKey( int key );
+void CL_AcceptKeyDraw( void );
+void CL_AcceptKeyPointer( float x, float y );
 void CL_GetChallengePacket (void);
 void CL_Vid_Restart_f( void );
 void CL_Snd_Restart_f (void);
@@ -947,7 +957,7 @@ void CL_ShutdownUI( void );
 int Key_GetCatcher( void );
 void Key_SetCatcher( int catcher );
 void LAN_LoadCachedServers( void );
-void LAN_RecentServer( const char *name, netadr_t adr );
+void LAN_RecentServer( const char *name, netadr_t adr, const char *expectedFingerprint );
 void LAN_LoadRecentServers( void );
 serverInfo_t *CL_GetServerList( int source, int **count, int *max );
 void CL_InitServerInfo( serverInfo_t *server, netadr_t *address );

@@ -58,6 +58,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qcommon.h"
+#include "../qcommon/identity.h"
 
 #ifndef APP_ID // the build sets it (cmake/identity.cmake)
 #define APP_ID "org.ioquake3.ioquake3"
@@ -1143,14 +1144,14 @@ char *Sys_ParseProtocolUri( const char *uri )
 	}
 	Com_Printf( "Sys_ParseProtocolUri: %s\n", uri );
 
-	// At the moment, only "connect/hostname:port" is supported
+	// At the moment, only "connect/hostname:port[@fingerprint]" is supported
 	if ( !Q_strncmp( uri, "connect/", strlen( "connect/" ) ) )
 	{
-		int i, bufsize;
+		int i, fpLen = 0, bufsize;
 		char *out;
 
 		uri += strlen( "connect/" );
-		if ( *uri == '\0' || *uri == '?' || *uri == '/' )
+		if ( *uri == '\0' || *uri == '?' || *uri == '/' || *uri == '@' )
 		{
 			Com_Printf( "Sys_ParseProtocolUri: missing argument.\n" );
 			return NULL;
@@ -1159,9 +1160,10 @@ char *Sys_ParseProtocolUri( const char *uri )
 		// Check for any unsupported characters
 		// For safety reasons, the "hostname:port" part can only
 		// contain characters from: a-zA-Z0-9.:-[]
+		// An optional "@xxxx-xxxx-xxxx-xxxx-xxxx" server key fingerprint may follow.
 		for ( i=0; uri[i] != '\0'; i++ )
 		{
-			if ( uri[i] == '?' || uri[i] == '/' )
+			if ( uri[i] == '?' || uri[i] == '/' || uri[i] == '@' )
 			{
 				// For forwards compatibility, any query string parameters are ignored (e.g. "?password=abcd")
 				// However, these are not passed on macOS, so it may be a bad idea to add them.
@@ -1178,10 +1180,31 @@ char *Sys_ParseProtocolUri( const char *uri )
 			}
 		}
 
-		bufsize = strlen( "connect " ) + i + 1;
+		if ( uri[i] == '@' )
+		{
+			const char *fp = uri + i + 1;
+			char fpBuf[IDENT_FINGERPRINT_SIZE];
+			size_t span = strcspn( fp, "?/" );
+
+			if ( span != IDENT_FINGERPRINT_SIZE - 1 )
+			{
+				Com_Printf( "Sys_ParseProtocolUri: invalid server key fingerprint.\n" );
+				return NULL;
+			}
+			Com_Memcpy( fpBuf, fp, span );
+			fpBuf[span] = '\0';
+			if ( !Ident_ValidFingerprint( fpBuf, NULL ) )
+			{
+				Com_Printf( "Sys_ParseProtocolUri: invalid server key fingerprint.\n" );
+				return NULL;
+			}
+			fpLen = (int)span + 1;	// '@' + fingerprint
+		}
+
+		bufsize = strlen( "connect " ) + i + fpLen + 1;
 		out = malloc( bufsize );
 		strcpy( out, "connect " );
-		strncat( out, uri, i );
+		strncat( out, uri, i + fpLen );
 		return out;
 	}
 	else

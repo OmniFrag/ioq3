@@ -500,7 +500,7 @@ void Hooks_DemoPlayback( qboolean playing ) {
 
 const char	*extLeftNames[EXT_LEFT_KINDS] = {
 	"own", "dropped", "kicked", "banned", "shutdown", "refused", "lost", "unreached", "replaced", "gave-up-lost",
-	"gave-up-away", "gave-up-back", "canceled", "error"
+	"gave-up-away", "gave-up-back", "canceled", "error", "elsewhere"
 };
 
 void Hooks_ClientLeft( extLeft_t kind, const char *reason ) {

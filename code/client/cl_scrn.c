@@ -859,8 +859,9 @@ void SCR_DrawScreenField( stereoFrame_t stereoFrame ) {
 		SCR_DrawUI( qfalse, qfalse );
 	}
 	SCR_DrawExtensions( EXT_DRAW_MENU, stereoFrame );
-	// a reconnect's wait, over the menu or the connect screen
+	// a reconnect's wait, and the engine's /acceptkey button, over the menu
 	CL_ReconnectDraw();
+	CL_AcceptKeyDraw();
 
 	// console draws next
 	Con_DrawConsole ();

@@ -69,6 +69,9 @@ void CL_NextDemoAfterError( int code ) {
 void CL_ErrorLeaving( int code ) {
 }
 
+void CL_LeavingElsewhere( void ) {
+}
+
 void CL_MapLoading( void ) {
 }
 
