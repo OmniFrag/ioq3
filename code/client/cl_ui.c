@@ -329,6 +329,58 @@ void LAN_RecentServer( const char *name, netadr_t adr, const char *expectedFinge
 
 /*
 ====================
+LAN_UpdateRecentKey
+
+Updates or clears the pinned "#fingerprint" on any cl_recentServers entry
+matching address. Leaves unpinned entries untouched and never adds a new
+entry. Returns qtrue when a pinned entry was matched.
+====================
+*/
+qboolean LAN_UpdateRecentKey( const char *address, const char *fingerprint ) {
+	char		list[MAX_CVAR_VALUE_STRING * 4], fp[IDENT_FINGERPRINT_SIZE], suffix[IDENT_FINGERPRINT_SIZE + 1];
+	char		*p, *entry, *entryName, *entryAddr;
+	qboolean	updated = qfalse;
+
+	if ( !address || !address[0] ) {
+		return qfalse;
+	}
+	suffix[0] = '\0';
+	if ( fingerprint && Ident_ValidFingerprint( fingerprint, fp ) ) {
+		Com_sprintf( suffix, sizeof( suffix ), "#%s", fp );
+	}
+	list[0] = '\0';
+	p = cl_recentServers->string;
+	while ( *( entry = COM_Parse( &p ) ) ) {
+		char		existing[MAX_STRING_CHARS], rebuilt[MAX_STRING_CHARS], entryFp[IDENT_FINGERPRINT_SIZE];
+		const char	*tok = entry;
+
+		Q_strncpyz( existing, entry, sizeof( existing ) );
+		LAN_SplitRecent( existing, &entryName, &entryAddr, entryFp );
+		if ( !Q_stricmp( entryAddr, address ) && entryFp[0] ) {
+			if ( entryName != entryAddr && entryName[0] ) {
+				Com_sprintf( rebuilt, sizeof( rebuilt ), "%s@%s%s", entryName, entryAddr, suffix );
+			} else {
+				Com_sprintf( rebuilt, sizeof( rebuilt ), "%s%s", entryAddr, suffix );
+			}
+			tok = rebuilt;
+			updated = qtrue;
+		}
+		if ( list[0] ) {
+			if ( strlen( list ) + 1 + strlen( tok ) < sizeof( list ) ) {
+				Q_strcat( list, sizeof( list ), va( " %s", tok ) );
+			}
+		} else {
+			Q_strncpyz( list, tok, sizeof( list ) );
+		}
+	}
+	if ( updated ) {
+		Cvar_Set( "cl_recentServers", list );
+	}
+	return updated;
+}
+
+/*
+====================
 LAN_GetServerCount
 ====================
 */
