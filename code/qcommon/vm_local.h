@@ -167,6 +167,7 @@ struct vm_s {
 
 	// for dynamic linked modules
 	void		*dllHandle;
+	qboolean	linked;				// built-in linked module (VM_FindLinked)
 	vmMainProc	entryPoint;
 	void (*destroy)(vm_t* self);
 

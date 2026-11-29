@@ -1024,7 +1024,7 @@ A binding game code makes: its commands run restricted, and it can't hold
 a quote or a line break, which the config it's saved to couldn't hold
 ===================
 */
-void Key_SetBindingRestricted( int keynum, const char *binding ) {
+void Key_SetBindingRestricted( int keynum, const char *binding, qboolean isolate ) {
 	if ( keynum < 0 || keynum >= MAX_KEYS ) {
 		return;
 	}
@@ -1033,7 +1033,7 @@ void Key_SetBindingRestricted( int keynum, const char *binding ) {
 			"or a line break, ignored\n", Key_KeynumToString( keynum ) );
 		return;
 	}
-	if ( *FS_VisitedServer() ) {
+	if ( isolate && *FS_VisitedServer() ) {
 		Key_SetVisitedBinding( keynum, binding );
 		return;
 	}

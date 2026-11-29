@@ -32,7 +32,7 @@ typedef struct {
 extern	qboolean	key_overstrikeMode;
 extern	qkey_t		keys[MAX_KEYS];
 
-void Key_SetBindingRestricted( int keynum, const char *binding );
+void Key_SetBindingRestricted( int keynum, const char *binding, qboolean isolate );
 
 // NOTE TTimo the declaration of field_t and Field_Clear is now in qcommon/qcommon.h
 void Field_KeyDownEvent( field_t *edit, int key );

@@ -813,6 +813,10 @@ qboolean VM_GameDirLinked( const char *gameDir ) {
 	return qfalse;
 }
 
+qboolean VM_IsLinked( const vm_t *vm ) {
+	return vm && vm->linked;
+}
+
 // MSVC defines __SANITIZE_ADDRESS__ too, but has no __attribute__, and
 // can't build linked modules
 #if defined( __SANITIZE_ADDRESS__ ) && defined( __GNUC__ )
@@ -945,6 +949,7 @@ vm_t *VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 		}
 
 		VM_ResetLinked( linked );
+		vm->linked = qtrue;
 		vm->entryPoint = linked->vmMain;
 		vm->systemCall = systemCalls;
 		linked->dllEntry( VM_DllSyscall );

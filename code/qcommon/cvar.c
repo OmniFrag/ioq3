@@ -52,7 +52,7 @@ static qboolean				cvar_visitedActive;	// connected to a remote server: isolate 
 static qboolean				cvar_visitedDirty;	// visited/<server>/<gamedir>.cfg needs writing
 
 static qboolean Cvar_IsVisitedSource( cvarSource_t source ) {
-	return cvar_visitedActive && ( source == CVAR_SOURCE_GAME || source == CVAR_SOURCE_MENU );
+	return cvar_visitedActive && source == CVAR_SOURCE_GAME;
 }
 
 static void Cvar_MarkSaved( const cvar_t *var );
@@ -803,6 +803,9 @@ cvar_t *Cvar_Get( const char *var_name, const char *var_value, int flags ) {
 		}
 
 		// Make sure the game code cannot mark engine-added variables as gamecode vars
+		if ( !( flags & ( CVAR_VM_CREATED | CVAR_USER_CREATED | CVAR_SERVER_CREATED ) ) ) {
+			var->visitedCreated = qfalse;
+		}
 		if(var->flags & CVAR_VM_CREATED)
 		{
 			if(!(flags & CVAR_VM_CREATED))

@@ -935,8 +935,11 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return 0;
 
 	case UI_CVAR_SET:
-		// no value resets the cvar
-		Cvar_SetFromVM( VMA_STR( 1 ), VMA_STR_OPT( 2 ), uiSetCvars, CVAR_SOURCE_MENU );
+		// no value resets the cvar; linked UI sets belong to the player's
+		// shared menu settings, whereas a third-party UI QVM is isolated
+		// in the visited remote server's layer
+		Cvar_SetFromVM( VMA_STR( 1 ), VMA_STR_OPT( 2 ), uiSetCvars,
+			VM_IsLinked( uivm ) ? CVAR_SOURCE_MENU : CVAR_SOURCE_GAME );
 		return 0;
 
 	case UI_CVAR_VARIABLEVALUE:
@@ -947,7 +950,8 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return 0;
 
 	case UI_CVAR_SETVALUE:
-		Cvar_SetValueFromVM( VMA_STR( 1 ), VMF(2), uiSetCvars, CVAR_SOURCE_MENU );
+		Cvar_SetValueFromVM( VMA_STR( 1 ), VMF(2), uiSetCvars,
+			VM_IsLinked( uivm ) ? CVAR_SOURCE_MENU : CVAR_SOURCE_GAME );
 		return 0;
 
 	case UI_CVAR_RESET:
@@ -1081,7 +1085,7 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return 0;
 
 	case UI_KEY_SETBINDING:
-		Key_SetBindingRestricted( args[1], VMA_STR( 2 ) );
+		Key_SetBindingRestricted( args[1], VMA_STR( 2 ), !VM_IsLinked( uivm ) );
 		return 0;
 
 	case UI_KEY_ISDOWN:
