@@ -1771,11 +1771,11 @@ void CL_Disconnect( qboolean showMainMenu ) {
 
 		if(!noGameRestart) {
 			CL_OldGame();
-			if ( reinitUI && !uivm && cls.rendererStarted && !com_errorEntered ) {
-				CL_InitUI();
-			}
 		} else {
 			noGameRestart = qfalse;
+		}
+		if ( reinitUI && !uivm && cls.rendererStarted && !com_errorEntered ) {
+			CL_InitUI();
 		}
 	}
 }
@@ -4802,7 +4802,9 @@ static void CL_EnterVisitedServer( void ) {
 		Ident_Fingerprint( clc.serverKey, fp );
 		Q_strncpyz( id, fp, sizeof( id ) );
 	} else {
-		const char	*addr = NET_AdrToStringwPort( clc.netchan.remoteAddress );
+		const char	*addr = clc.netchan.remoteAddress.type == NA_WEB ?
+			( *Com_WebCentral() ? Com_WebCentral() : clc.servername ) :
+			NET_AdrToStringwPort( clc.netchan.remoteAddress );
 		byte		digest[SHA256_DIGEST_SIZE];
 		char		hex[SHA256_HEX_SIZE];
 
@@ -6944,7 +6946,7 @@ void CL_Shutdown(char *finalmsg, qboolean disconnect, qboolean quit)
 	noGameRestart = quit;
 
 	if(disconnect)
-		CL_Disconnect(qtrue);
+		CL_Disconnect(!quit);
 
 	CL_TouchLogStop( );
 	

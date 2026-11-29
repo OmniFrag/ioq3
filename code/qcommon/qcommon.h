@@ -629,6 +629,7 @@ intptr_t	VM_GetValue( intptr_t *args, const vmExtension_t *extensions, int extMo
 // a QVM's checksum (Com_BlockChecksum of its file), 0 for linked or native
 // code
 int		VM_Checksum( const vm_t *vm );
+qboolean	VM_IsLinked( const vm_t *vm );
 const char	*VM_ExplicitArgStr( vm_t *vm, intptr_t value, const char *what );
 
 // Checked syscall arguments (vm_args.c): each macro decodes argument n of a
@@ -1055,7 +1056,6 @@ void	Cvar_BeginVisitedServer( void );
 void	Cvar_EndVisitedServer( void );
 qboolean	Cvar_VisitedDirty( void );
 void	Cvar_ClearVisitedDirty( void );
-void	Cvar_WriteVisitedVariables( configText_t *config );
 // Cvar_Get for a cvar only the start sets (CVAR_INIT): it takes the command
 // line's or the environment's value, or its default, whatever ran before
 const char	*Cvar_LockedBy( const char *var_name );
@@ -1221,6 +1221,7 @@ void Com_ConfigAppend( configText_t *config, const char *text );
 #define CVAR_SCOPES_SAVED	( ~CVAR_SCOPE_BIT( CVAR_SCOPE_NONE ) )
 
 void 	Cvar_WriteVariables( configText_t *config, int hideFlags, int scopes );
+void 	Cvar_WriteVisitedVariables( configText_t *config );
 // appends a "seta" line for each archived cvar of the scopes asked for
 // (CVAR_SCOPE_BIT) whose saved value isn't its default, sorted by name, but
 // those with any of hideFlags
