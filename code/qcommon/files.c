@@ -8155,26 +8155,6 @@ static void FS_ServerFolderFree( const char *game, const char *dir, qboolean byN
 	}
 }
 
-/*
-================
-FS_AdoptServerDir
-
-A dedicated server's folder (FS_ServerDir) from before it was always in the
-server's game directory (FS_ServerGameDir): where that has none and the
-game directory written in, a mod's, has one, it's moved there, once, from
-each home it's in, so the server keeps its key, roles, bans and
-certificates. Moved rather than copied, so there's one copy of its keys and
-no second set of bans or roles to drift apart. Where the server's game
-directory has one in any home, it's the server's, none is moved, so no
-server is made of two, and the other is said to be no longer read. A move
-that fails partway is undone, so a server never runs from two. A folder
-holds one running server: one whose folder, or the one it would move, has
-another running server's PID file stops before anything moves, and a
-supervisor tries again (FS_ServerFolderFree). Once for
-each pair of game directories, not at every map's FS_Restart; --check
-moves nothing and says what a start would
-================
-*/
 static qboolean FS_IsSep( char c ) {
 #ifdef _WIN32
 	return c == '/' || c == '\\';
@@ -8230,6 +8210,26 @@ static qboolean FS_SameOSPath( const char *a, const char *b ) {
 #endif
 }
 
+/*
+================
+FS_AdoptServerDir
+
+A dedicated server's folder (FS_ServerDir) from before it was always in the
+server's game directory (FS_ServerGameDir): where that has none and the
+game directory written in, a mod's, has one, it's moved there, once, from
+each home it's in, so the server keeps its key, roles, bans and
+certificates. Moved rather than copied, so there's one copy of its keys and
+no second set of bans or roles to drift apart. Where the server's game
+directory has one in any home, it's the server's, none is moved, so no
+server is made of two, and the other is said to be no longer read. A move
+that fails partway is undone, so a server never runs from two. A folder
+holds one running server: one whose folder, or the one it would move, has
+another running server's PID file stops before anything moves, and a
+supervisor tries again (FS_ServerFolderFree). Once for
+each pair of game directories, not at every map's FS_Restart; --check
+moves nothing and says what a start would
+================
+*/
 static void FS_AdoptServerDir( void ) {
 	static char		adopted[MAX_OSPATH * 2];
 	const cvar_t	*homes[] = { fs_homeconfigpath, fs_homedatapath, fs_homestatepath };
