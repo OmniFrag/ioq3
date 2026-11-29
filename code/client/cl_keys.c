@@ -919,6 +919,55 @@ char *Key_KeynumToString( int keynum ) {
 // restricted one's command, the spaces and the quotes (Key_WriteBindings)
 #define KEY_SAVED_PREFIX	"bind_restricted  \"\""
 
+// remote-server isolated bindings (visited/<server>/<gamedir>.cfg):
+// game code or restricted text binds here while connected to a remote server,
+// leaving keys[].binding and settings/player.cfg untouched
+static char		*visitedBindings[MAX_KEYS];
+static qboolean	visitedBindingsDirty;
+
+static qboolean Key_SetVisitedBinding( int keynum, const char *binding ) {
+	int		longest;
+
+	if ( keynum < 0 || keynum >= MAX_KEYS ) {
+		return qfalse;
+	}
+	longest = MAX_CMD_LINE - 1 - strlen( KEY_SAVED_PREFIX ) - strlen( Key_KeynumToString( keynum ) );
+	if ( (int)strlen( binding ) > longest ) {
+		Com_Printf( S_COLOR_YELLOW "WARNING: binding of %s is longer than %i characters, ignored\n",
+			Key_KeynumToString( keynum ), longest );
+		return qfalse;
+	}
+	if ( visitedBindings[keynum] ) {
+		Z_Free( visitedBindings[keynum] );
+		visitedBindings[keynum] = NULL;
+	}
+	if ( binding[0] ) {
+		visitedBindings[keynum] = CopyString( binding );
+	}
+	visitedBindingsDirty = qtrue;
+	cvar_modifiedFlags |= CVAR_ARCHIVE;
+	return qtrue;
+}
+
+static char *Key_ActiveBinding( int keynum, qboolean *restricted ) {
+	if ( keynum < 0 || keynum >= MAX_KEYS ) {
+		if ( restricted ) {
+			*restricted = qfalse;
+		}
+		return NULL;
+	}
+	if ( visitedBindings[keynum] ) {
+		if ( restricted ) {
+			*restricted = qtrue;
+		}
+		return visitedBindings[keynum];
+	}
+	if ( restricted ) {
+		*restricted = keys[keynum].restricted;
+	}
+	return keys[keynum].binding;
+}
+
 /*
 ===================
 Key_SetBinding
@@ -940,6 +989,15 @@ qboolean Key_SetBinding( int keynum, const char *binding ) {
 		Com_Printf( S_COLOR_YELLOW "WARNING: binding of %s is longer than %i characters, ignored\n",
 			Key_KeynumToString( keynum ), longest );
 		return qfalse;
+	}
+
+	// player's own bind overrides any visited-server binding on this key
+	if ( visitedBindings[keynum] ) {
+		Z_Free( visitedBindings[keynum] );
+		visitedBindings[keynum] = NULL;
+		if ( *FS_VisitedServer() ) {
+			visitedBindingsDirty = qtrue;
+		}
 	}
 
 	// free old bindings
@@ -975,6 +1033,10 @@ void Key_SetBindingRestricted( int keynum, const char *binding ) {
 			"or a line break, ignored\n", Key_KeynumToString( keynum ) );
 		return;
 	}
+	if ( *FS_VisitedServer() ) {
+		Key_SetVisitedBinding( keynum, binding );
+		return;
+	}
 	if ( Key_SetBinding( keynum, binding ) ) {
 		keys[keynum].restricted = qtrue;
 	}
@@ -990,7 +1052,7 @@ char *Key_GetBinding( int keynum ) {
 		return "";
 	}
 
-	return keys[ keynum ].binding;
+	return Key_ActiveBinding( keynum, NULL );
 }
 
 /* 
@@ -1004,7 +1066,8 @@ int Key_GetKey(const char *binding) {
 
   if (binding) {
   	for (i=0 ; i < MAX_KEYS ; i++) {
-      if (keys[i].binding && Q_stricmp(binding, keys[i].binding) == 0) {
+      const char *active = Key_ActiveBinding( i, NULL );
+      if (active && Q_stricmp(binding, active) == 0) {
         return i;
       }
     }
@@ -1034,6 +1097,10 @@ void Key_Unbind_f (void)
 		return;
 	}
 
+	if ( *FS_VisitedServer() && Cmd_IsRestricted() ) {
+		Key_SetVisitedBinding( b, "" );
+		return;
+	}
 	Key_SetBinding (b, "");
 }
 
@@ -1045,7 +1112,20 @@ Key_Unbindall_f
 void Key_Unbindall_f (void)
 {
 	int		i;
-	
+
+	if ( *FS_VisitedServer() && Cmd_IsRestricted() ) {
+		for ( i = 0; i < MAX_KEYS; i++ ) {
+			if ( visitedBindings[i] ) {
+				Z_Free( visitedBindings[i] );
+				visitedBindings[i] = NULL;
+				visitedBindingsDirty = qtrue;
+				cvar_modifiedFlags |= CVAR_ARCHIVE;
+			}
+		}
+		return;
+	}
+
+	Key_ClearVisitedBindings();
 	for (i=0 ; i < MAX_KEYS; i++)
 		if (keys[i].binding)
 			Key_SetBinding (i, "");
@@ -1082,11 +1162,19 @@ void Key_Bind_f (void)
 
 	if (c == 2)
 	{
-		if (keys[b].binding && keys[b].binding[0])
-			Com_Printf ("\"%s\" = \"%s\"%s\n", Key_KeynumToString(b), keys[b].binding,
-				keys[b].restricted ? KEY_RESTRICTED_SAID : "" );
+		qboolean	restricted = qfalse;
+		const char	*active = Key_ActiveBinding( b, &restricted );
+
+		if (active && active[0])
+			Com_Printf ("\"%s\" = \"%s\"%s\n", Key_KeynumToString(b), active,
+				restricted ? KEY_RESTRICTED_SAID : "" );
 		else
 			Com_Printf ("\"%s\" is not bound\n", Key_KeynumToString(b) );
+		return;
+	}
+
+	if ( *FS_VisitedServer() && ( Cmd_IsRestricted() || !Q_stricmp( Cmd_Argv( 0 ), "bind_restricted" ) ) ) {
+		Key_SetVisitedBinding( b, Cmd_ArgsFrom( 2 ) );
 		return;
 	}
 	
@@ -1138,6 +1226,42 @@ void Key_WriteBindings( configText_t *config ) {
 	}
 }
 
+void Key_WriteVisitedBindings( configText_t *config ) {
+	int		i;
+
+	for ( i = 0; i < MAX_KEYS; i++ ) {
+		if ( visitedBindings[i] && visitedBindings[i][0] ) {
+			if ( strpbrk( visitedBindings[i], "\"\r\n" ) ) {
+				Com_Printf( S_COLOR_YELLOW "WARNING: binding of %s has a quote "
+					"or a line break, not written to file\n", Key_KeynumToString( i ) );
+				continue;
+			}
+			Com_ConfigAppend( config, va( "bind_restricted %s \"%s\"\n",
+				Key_KeynumToString( i ), visitedBindings[i] ) );
+		}
+	}
+}
+
+void Key_ClearVisitedBindings( void ) {
+	int		i;
+
+	for ( i = 0; i < MAX_KEYS; i++ ) {
+		if ( visitedBindings[i] ) {
+			Z_Free( visitedBindings[i] );
+			visitedBindings[i] = NULL;
+		}
+	}
+	visitedBindingsDirty = qfalse;
+}
+
+qboolean Key_VisitedBindingsDirty( void ) {
+	return visitedBindingsDirty;
+}
+
+void Key_ClearVisitedDirty( void ) {
+	visitedBindingsDirty = qfalse;
+}
+
 
 /*
 ============
@@ -1149,9 +1273,12 @@ void Key_Bindlist_f( void ) {
 	int		i;
 
 	for ( i = 0 ; i < MAX_KEYS ; i++ ) {
-		if ( keys[i].binding && keys[i].binding[0] ) {
-			Com_Printf( "%s \"%s\"%s\n", Key_KeynumToString(i), keys[i].binding,
-				keys[i].restricted ? KEY_RESTRICTED_SAID : "" );
+		qboolean	restricted = qfalse;
+		const char	*active = Key_ActiveBinding( i, &restricted );
+
+		if ( active && active[0] ) {
+			Com_Printf( "%s \"%s\"%s\n", Key_KeynumToString(i), active,
+				restricted ? KEY_RESTRICTED_SAID : "" );
 		}
 	}
 }
@@ -1453,13 +1580,14 @@ Execute the commands in the bind string
 void CL_ParseBinding( int key, qboolean down, unsigned time )
 {
 	char buf[ MAX_STRING_CHARS ], *p = buf, *end;
-	qboolean allCommands, allowUpCmds;
+	qboolean allCommands, allowUpCmds, restricted = qfalse;
+	const char *binding = Key_ActiveBinding( key, &restricted );
 
 	if( clc.state == CA_DISCONNECTED && Key_GetCatcher( ) == 0 )
 		return;
-	if( !keys[key].binding || !keys[key].binding[0] )
+	if( !binding || !binding[0] )
 		return;
-	Q_strncpyz( buf, keys[key].binding, sizeof( buf ) );
+	Q_strncpyz( buf, binding, sizeof( buf ) );
 
 	// run all bind commands if console, ui, etc aren't reading keys
 	allCommands = ( Key_GetCatcher( ) == 0 );
@@ -1483,15 +1611,15 @@ void CL_ParseBinding( int key, qboolean down, unsigned time )
 				char cmd[1024];
 				Com_sprintf( cmd, sizeof( cmd ), "%c%s %d %d\n",
 					( down ) ? '+' : '-', p + 1, key, time );
-				Cbuf_AddTextRestricted( cmd, keys[key].restricted );
+				Cbuf_AddTextRestricted( cmd, restricted );
 			}
 		}
 		else if( down )
 		{
 			// normal commands only execute on key press
 			if ( allCommands || CL_BindUICommand( p ) ) {
-				Cbuf_AddTextRestricted( p, keys[key].restricted );
-				Cbuf_AddTextRestricted( "\n", keys[key].restricted );
+				Cbuf_AddTextRestricted( p, restricted );
+				Cbuf_AddTextRestricted( "\n", restricted );
 			}
 		}
 		if( !end )

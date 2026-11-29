@@ -1041,6 +1041,14 @@ void Cbuf_Clear( void )
 	}
 }
 
+void Cbuf_ClearRestricted( void )
+{
+	cmd_buffers[CBUF_RESTRICTED].cursize = 0;
+	cmd_buffers[CBUF_RESTRICTED].wait = 0;
+	cmd_buffers[CBUF_RESTRICTED].depth = 0;
+	cmd_waitCapSaid = qfalse;
+}
+
 /*
 ============
 Cbuf_Execute

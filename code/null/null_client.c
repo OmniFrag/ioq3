@@ -51,6 +51,19 @@ void CL_ExtensionsStarted( void ) {
 void Key_WriteBindings( configText_t *config ) {
 }
 
+void Key_WriteVisitedBindings( configText_t *config ) {
+}
+
+void Key_ClearVisitedBindings( void ) {
+}
+
+qboolean Key_VisitedBindingsDirty( void ) {
+	return qfalse;
+}
+
+void Key_ClearVisitedDirty( void ) {
+}
+
 void CL_Frame ( int msec ) {
 }
 
