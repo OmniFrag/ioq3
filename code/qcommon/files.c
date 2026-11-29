@@ -8175,6 +8175,61 @@ each pair of game directories, not at every map's FS_Restart; --check
 moves nothing and says what a start would
 ================
 */
+static qboolean FS_IsSep( char c ) {
+#ifdef _WIN32
+	return c == '/' || c == '\\';
+#else
+	return c == '/';
+#endif
+}
+
+static void FS_NormalizeOSPath( const char *in, char *out, int size ) {
+	int	n = 0;
+
+#ifdef _WIN32
+	// preserve UNC prefix ("\\server\share")
+	if ( FS_IsSep( in[0] ) && FS_IsSep( in[1] ) && n < size - 2 ) {
+		out[n++] = PATH_SEP;
+		out[n++] = PATH_SEP;
+		while ( FS_IsSep( *in ) ) {
+			in++;
+		}
+	}
+#endif
+	while ( *in && n < size - 1 ) {
+		if ( FS_IsSep( *in ) ) {
+			out[n++] = PATH_SEP;
+			while ( FS_IsSep( *in ) ) {
+				in++;
+			}
+		} else {
+			out[n++] = *in++;
+		}
+	}
+	// drop trailing separators, keeping a bare root ("/", "C:\", or "\\")
+	while ( n > 1 && out[n - 1] == PATH_SEP ) {
+#ifdef _WIN32
+		if ( ( n == 2 && out[0] == PATH_SEP ) || ( n == 3 && out[1] == ':' ) ) {
+			break;
+		}
+#endif
+		n--;
+	}
+	out[n] = '\0';
+}
+
+static qboolean FS_SameOSPath( const char *a, const char *b ) {
+	char	na[MAX_OSPATH], nb[MAX_OSPATH];
+
+	FS_NormalizeOSPath( a, na, sizeof( na ) );
+	FS_NormalizeOSPath( b, nb, sizeof( nb ) );
+#ifdef _WIN32
+	return !Q_stricmp( na, nb );
+#else
+	return !strcmp( na, nb );
+#endif
+}
+
 static void FS_AdoptServerDir( void ) {
 	static char		adopted[MAX_OSPATH * 2];
 	const cvar_t	*homes[] = { fs_homeconfigpath, fs_homedatapath, fs_homestatepath };
@@ -8206,8 +8261,8 @@ static void FS_AdoptServerDir( void ) {
 	}
 
 	for ( i = 0; i < ARRAY_LEN( homes ); i++ ) {
-		// each home once, as they're often one
-		for ( j = 0; j < i && Q_stricmp( homes[j]->string, homes[i]->string ); j++ ) {
+		// each home once, as they're often one (spelled with or without trailing slashes)
+		for ( j = 0; j < i && !FS_SameOSPath( homes[j]->string, homes[i]->string ); j++ ) {
 		}
 		moving[i] = qfalse;
 		if ( j < i || !homes[i]->string[0] ) {

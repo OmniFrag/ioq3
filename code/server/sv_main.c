@@ -382,26 +382,60 @@ address that stands for many, which a private range would give them to
 every player it stands for (SV_IsLANClient)
 ================
 */
+#define SV_MAX_STANDINS	2
+
 static struct {
-	qboolean	set;
+	int			count;
 	qboolean	told;		// said printed, once
-	netadr_t	adr;
+	netadr_t	adr[SV_MAX_STANDINS];
 	char		said[512];
 } sv_standIn;
 
 void SV_ExtSetStandIn( const netadr_t *adr, const char *said ) {
 	Com_Memset( &sv_standIn, 0, sizeof( sv_standIn ) );
 	if ( adr ) {
-		sv_standIn.set = qtrue;
-		sv_standIn.adr = NET_Unmapped( adr );
+		sv_standIn.adr[0] = NET_Unmapped( adr );
+		sv_standIn.count = 1;
 		Q_strncpyz( sv_standIn.said, said ? said : "", sizeof( sv_standIn.said ) );
 	}
 }
 
-// whether from is the address that stands for many, mapped into IPv6 or
-// not, as NET_IsLocalNetwork reads a mapped one as its IPv4
+void SV_ExtAddStandIn( const netadr_t *adr, const char *said ) {
+	netadr_t	unmapped;
+	int			i;
+
+	if ( !adr ) {
+		return;
+	}
+	unmapped = NET_Unmapped( adr );
+	for ( i = 0; i < sv_standIn.count; i++ ) {
+		if ( NET_CompareBaseAdr( unmapped, sv_standIn.adr[i] ) ) {
+			if ( said && said[0] ) {
+				Q_strncpyz( sv_standIn.said, said, sizeof( sv_standIn.said ) );
+			}
+			return;
+		}
+	}
+	if ( sv_standIn.count < SV_MAX_STANDINS ) {
+		sv_standIn.adr[sv_standIn.count++] = unmapped;
+	}
+	if ( said && said[0] ) {
+		Q_strncpyz( sv_standIn.said, said, sizeof( sv_standIn.said ) );
+	}
+}
+
+// whether from is one of the addresses that stand for many, mapped into IPv6
+// or not, as NET_IsLocalNetwork reads a mapped one as its IPv4
 static qboolean SV_IsStandIn( const netadr_t *from ) {
-	return sv_standIn.set && NET_CompareBaseAdr( NET_Unmapped( from ), sv_standIn.adr );
+	netadr_t	unmapped = NET_Unmapped( from );
+	int			i;
+
+	for ( i = 0; i < sv_standIn.count; i++ ) {
+		if ( NET_CompareBaseAdr( unmapped, sv_standIn.adr[i] ) ) {
+			return qtrue;
+		}
+	}
+	return qfalse;
 }
 
 qboolean SV_ExtLocalPlayer( const netadr_t *from, const netadr_t *to ) {

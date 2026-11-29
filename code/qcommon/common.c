@@ -674,9 +674,8 @@ do the appropriate thing.
 */
 void QDECL Com_Error( int code, const char *fmt, ... ) {
 	va_list		argptr;
-	static int	lastErrorTime;
+	static int	lastErrorFrame = -1;
 	static int	errorCount;
-	int			currentTime;
 	qboolean	restartClient;
 	char		why[MAX_STRING_CHARS];
 
@@ -693,16 +692,16 @@ void QDECL Com_Error( int code, const char *fmt, ... ) {
 		code = ERR_FATAL;
 	}
 
-	// if we are getting a solid stream of ERR_DROP, do an ERR_FATAL
-	currentTime = Sys_Milliseconds();
-	if ( currentTime - lastErrorTime < 100 ) {
+	// if we are getting a solid stream of ERR_DROP without a frame completing
+	// in between, do an ERR_FATAL
+	if ( com_frameNumber == lastErrorFrame ) {
 		if ( ++errorCount > 3 ) {
 			code = ERR_FATAL;
 		}
 	} else {
 		errorCount = 0;
 	}
-	lastErrorTime = currentTime;
+	lastErrorFrame = com_frameNumber;
 
 	va_start (argptr,fmt);
 	Q_vsnprintf (com_errorMessage, sizeof(com_errorMessage),fmt,argptr);

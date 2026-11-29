@@ -759,6 +759,7 @@ extVisibility_t	SV_ExtVisibility( void );
 // says, and said is printed once, the first time a connect from it is
 // refused; NULL clears it
 void		SV_ExtSetStandIn( const netadr_t *adr, const char *said );
+void		SV_ExtAddStandIn( const netadr_t *adr, const char *said );
 // whether a player from an address, come to one of this computer's (to, or
 // NULL), is on the local network as sv_visibility local judges it: the
 // local network's rule, and never the address that stands for many
