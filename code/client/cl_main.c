@@ -4785,8 +4785,8 @@ CL_EnterVisitedServer
 
 Enters the per-server isolated layer (visited/<id>/) for a remote server:
 its proven Ed25519 key fingerprint, or for a classic server without a session
-key, a hash of its resolved address and port. Local listen servers stay in the
-player's own home.
+key, a hash of its resolved address and port (or of Com_WebCentral()/servername
+for NA_WEB). Local listen servers stay in the player's own home.
 =================
 */
 static void CL_EnterVisitedServer( void ) {

@@ -630,6 +630,7 @@ intptr_t	VM_GetValue( intptr_t *args, const vmExtension_t *extensions, int extMo
 // code
 int		VM_Checksum( const vm_t *vm );
 qboolean	VM_IsLinked( const vm_t *vm );
+const char	*VM_Name( const vm_t *vm );
 const char	*VM_ExplicitArgStr( vm_t *vm, intptr_t value, const char *what );
 
 // Checked syscall arguments (vm_args.c): each macro decodes argument n of a

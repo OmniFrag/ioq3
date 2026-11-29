@@ -10051,7 +10051,7 @@ int FS_VM_FOpenFile( const vm_t *vm, const char *qpath, fileHandle_t *f, fsMode_
 	if ( mode != FS_READ && *FS_ServerDir() && COM_CompareExtension( qpath, ".log" ) &&
 		!Q_stricmp( FS_SkipPathPrefix( qpath ), FS_SkipPathPrefix( Cvar_VariableString( "g_log" ) ) ) ) {
 		r = FS_FOpenFileWriteMode( FS_ServerQPath( FS_SkipPathPrefix( qpath ) ), f, mode, qtrue );
-	} else if ( fs_visitedServer[0] && ( !vm || Q_stricmp( vm->name, "qagame" ) != 0 ) ) {
+	} else if ( fs_visitedServer[0] && ( !vm || Q_stricmp( VM_Name( vm ), "qagame" ) != 0 ) ) {
 		// client VM loose files go under visited/<server>/<gamedir>/ so one
 		// remote server cannot read or overwrite another's or the player's
 		char	visitedPath[MAX_OSPATH];
@@ -10123,7 +10123,7 @@ int FS_VM_GetFileList( const vm_t *vm, const char *path, const char *extension, 
 	FS_FreeFileList( pFiles );
 
 	cleanPath = FS_SkipPathPrefix( path );
-	if ( fs_visitedServer[0] && ( !vm || Q_stricmp( vm->name, "qagame" ) != 0 ) &&
+	if ( fs_visitedServer[0] && ( !vm || Q_stricmp( VM_Name( vm ), "qagame" ) != 0 ) &&
 		fs_homedatapath && fs_homedatapath->string[0] ) {
 		char	rel[MAX_OSPATH];
 		int		n;
