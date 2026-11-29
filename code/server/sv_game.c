@@ -678,7 +678,7 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 		return 0;
 	case G_FS_GETFILELIST:
 		// the list is terminated, even an empty one
-		return FS_GetFileList( VMA_STR( 1 ), VMA_STR_OPT( 2 ), VMA_STRBUF( 3, args[4] ), args[4] );
+		return FS_VM_GetFileList( currentVM, VMA_STR( 1 ), VMA_STR_OPT( 2 ), VMA_STRBUF( 3, args[4] ), args[4] );
 	case G_FS_SEEK:
 		return FS_Seek( VMV_FILE( 1 ), args[2], args[3] );
 

@@ -3531,6 +3531,7 @@ static settingsFile_t *Com_SettingsFiles( int *count ) {
 }
 
 static qboolean Com_ReadSettingsFile( settingsFile_t *file );
+static void Com_ReadVisitedSettings( void );
 
 // Com_ReadServerConfig's read, an extension's import of the old config
 static qboolean	com_serverImport;
@@ -4138,6 +4139,9 @@ void Com_ExecuteCfg(void)
 			}
 		}
 	}
+	if ( *FS_VisitedServer() ) {
+		Com_ReadVisitedSettings();
+	}
 	cvar_modifiedFlags |= CVAR_ARCHIVE;
 }
 
@@ -4277,6 +4281,7 @@ void Com_GameRestart(int checksumFeed, qboolean disconnect)
 	
 		// Clean out any user and VM created cvars
 		Cvar_Restart(qtrue);
+		Key_ClearVisitedBindings();
 		Com_ExecuteCfg();
 		// the command line's sets, which Cvar_Restart undid, after the
 		// configs as at startup; not those of the cvars it kept, such as
@@ -5118,6 +5123,125 @@ static void Com_WriteSettings( void ) {
 
 /*
 ===============
+Com_VisitedConfigPath
+
+Where a visited remote server's isolated settings (archived cvars and
+restricted key bindings) are saved: visited/<server>/<gamedir>.cfg under
+fs_homeconfigpath
+===============
+*/
+static void Com_VisitedConfigPath( char *path, int size ) {
+	const char	*game = com_settingsMod[0] ? com_settingsMod : FS_GetCurrentGameDir();
+
+	Com_sprintf( path, size, "visited/%s/%s.cfg", FS_VisitedServer(), game );
+}
+
+/*
+===============
+Com_WriteVisitedSettings
+
+Writes the current visited remote server's archived cvars and restricted
+key bindings to visited/<server>/<gamedir>.cfg if modified
+===============
+*/
+static void Com_WriteVisitedSettings( void ) {
+	configText_t	config = { NULL, 0, 0 };
+	char			path[MAX_OSPATH];
+	qboolean		written;
+
+	if ( !Com_IsClient() || !*FS_VisitedServer() || com_check || !com_writeConfig->integer ) {
+		return;
+	}
+	if ( !Cvar_VisitedDirty() && !Key_VisitedBindingsDirty() ) {
+		return;
+	}
+	Com_ConfigAppend( &config, COM_CONFIG_HEADER " visited server layer\n" );
+	Key_WriteVisitedBindings( &config );
+	Cvar_WriteVisitedVariables( &config );
+	Com_VisitedConfigPath( path, sizeof( path ) );
+	written = Com_WriteConfigText( FS_BaseDir_FOpenFileWrite_HomeConfig( path ), path, &config );
+	Z_Free( config.text );
+	if ( written ) {
+		Cvar_ClearVisitedDirty();
+		Key_ClearVisitedDirty();
+		Com_ConfigWritten();
+	}
+}
+
+/*
+===============
+Com_ReadVisitedSettings
+
+Reloads a visited remote server's previously saved archived cvars and
+restricted key bindings into the visited layer (restricted, data-only:
+only seta and bind_restricted lines are applied)
+===============
+*/
+static void Com_ReadVisitedSettings( void ) {
+	char	path[MAX_OSPATH];
+	char	*text, *line, *next;
+	int		number = 0;
+
+	if ( !Com_IsClient() || !*FS_VisitedServer() ) {
+		return;
+	}
+	Com_VisitedConfigPath( path, sizeof( path ) );
+	if ( FS_BaseDir_ReadFile_HomeConfig( path, (void **)&text ) < 0 ) {
+		return;
+	}
+	for ( line = text; line; line = next ) {
+		const char	*command;
+
+		next = strchr( line, '\n' );
+		if ( next ) {
+			*next++ = '\0';
+		}
+		number++;
+		Cmd_TokenizeString( line );
+		if ( !Cmd_Argc() ) {
+			continue;
+		}
+		command = Cmd_Argv( 0 );
+		if ( !Q_stricmp( command, "seta" ) || !Q_stricmp( command, "bind_restricted" ) ) {
+			Cbuf_ExecuteTextRestricted( EXEC_NOW, line );
+		} else {
+			Com_Printf( S_COLOR_YELLOW "WARNING: %s, line %d: %s isn't a visited setting or binding, and was left out\n",
+				path, number, command );
+		}
+	}
+	Z_Free( text );
+	Cvar_ClearVisitedDirty();
+	Key_ClearVisitedDirty();
+}
+
+void Com_EnterVisitedServer( const char *id ) {
+	if ( !Com_IsClient() || !id || !id[0] ) {
+		return;
+	}
+	if ( !strcmp( FS_VisitedServer(), id ) ) {
+		return;
+	}
+	if ( *FS_VisitedServer() ) {
+		Com_LeaveVisitedServer();
+	}
+	FS_SetVisitedServer( id );
+	Cvar_BeginVisitedServer();
+	Key_ClearVisitedBindings();
+	Com_ReadVisitedSettings();
+}
+
+void Com_LeaveVisitedServer( void ) {
+	if ( !*FS_VisitedServer() ) {
+		return;
+	}
+	Com_WriteVisitedSettings();
+	Key_ClearVisitedBindings();
+	Cvar_EndVisitedServer();
+	FS_SetVisitedServer( NULL );
+}
+
+/*
+===============
 Com_WriteConfiguration
 
 Writes key bindings and archived cvars to the files whose text changed, if
@@ -5137,6 +5261,7 @@ void Com_WriteConfiguration( void ) {
 	cvar_modifiedFlags &= ~CVAR_ARCHIVE;
 	if ( com_writeConfig->integer ) {
 		Com_WriteSettings();
+		Com_WriteVisitedSettings();
 	}
 
 	// not needed for dedicated or standalone

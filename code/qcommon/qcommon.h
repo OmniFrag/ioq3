@@ -759,6 +759,7 @@ qboolean Cbuf_ScriptsEmpty( void );
 // Whether no text waits in any buffer: everything queued has run
 
 void Cbuf_Clear( void );
+void Cbuf_ClearRestricted( void );
 // Drops every buffer's text and waits, unrun: --check's, before it exits
 void Cbuf_EndGameCodeWait( void );
 // Ends a wait in game code's buffer, its text kept: a module unloaded holds
@@ -1046,6 +1047,15 @@ cvar_t	*Cvar_GetStart( const char *var_name, const char *var_value, int flags );
 // the name the shared site's web page reached its server at (cl_webCentral),
 // set by that page on its start command alone; "" elsewhere
 const char	*Com_WebCentral( void );
+// remote-server isolated layer (visited/<server>/): isolates VM loose files,
+// archived cvars and restricted key binds per server
+void	Com_EnterVisitedServer( const char *id );
+void	Com_LeaveVisitedServer( void );
+void	Cvar_BeginVisitedServer( void );
+void	Cvar_EndVisitedServer( void );
+qboolean	Cvar_VisitedDirty( void );
+void	Cvar_ClearVisitedDirty( void );
+void	Cvar_WriteVisitedVariables( configText_t *config );
 // Cvar_Get for a cvar only the start sets (CVAR_INIT): it takes the command
 // line's or the environment's value, or its default, whatever ran before
 const char	*Cvar_LockedBy( const char *var_name );
@@ -1584,8 +1594,11 @@ void 	QDECL FS_Printf( fileHandle_t f, const char *fmt, ... ) Q_PRINTF_FUNC(2, 3
 int		FS_FOpenFileByMode( const char *qpath, fileHandle_t *f, fsMode_t mode );
 // a module's files: only the module that opened a handle may use it
 int		FS_VM_FOpenFile( const vm_t *vm, const char *qpath, fileHandle_t *f, fsMode_t mode );
+int		FS_VM_GetFileList( const vm_t *vm, const char *path, const char *extension, char *listbuf, int bufsize );
 qboolean	FS_HandleOwnedBy( fileHandle_t f, const vm_t *vm );
 void	FS_VM_CloseFiles( const vm_t *vm );
+void	FS_SetVisitedServer( const char *id );
+const char	*FS_VisitedServer( void );
 // opens a file for reading, writing, or appending depending on the value of mode
 
 int		FS_Seek( fileHandle_t f, long offset, int origin );
@@ -2199,6 +2212,10 @@ void Key_KeynameCompletion( void(*callback)(const char *s) );
 // for keyname autocompletion
 
 void Key_WriteBindings( configText_t *config );
+void Key_WriteVisitedBindings( configText_t *config );
+void Key_ClearVisitedBindings( void );
+qboolean Key_VisitedBindingsDirty( void );
+void Key_ClearVisitedDirty( void );
 // for writing the config files
 
 void S_ClearSoundBuffer( void );

@@ -1006,6 +1006,10 @@ struct cvar_s {
 	// platform's, where its profile has one). savedString is the player's
 	// choice without the command line's: what's saved, if archived
 	char		*serverString;
+	char		*visitedString;		// remote server's game/menu layer (Cvar_BeginVisitedServer), or NULL
+	int			visitedSource;		// whose visitedString is (CVAR_SOURCE_GAME or CVAR_SOURCE_MENU)
+	qboolean	visitedArchive;		// saved to visited/<server>/<gamedir>.cfg (Cvar_WriteVisitedVariables)
+	qboolean	visitedCreated;		// created by game/menu code while visiting a remote server (removed on leave)
 	char		*userString;
 	int		userSource;	// whose userString is, a cvarSource_t (qcommon.h)
 	char		*userOrigin;	// the config line that set userString ("server.cfg:12", Cmd_Origin), or NULL

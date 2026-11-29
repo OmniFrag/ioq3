@@ -1017,6 +1017,57 @@ fileHandle_t FS_BaseDir_FOpenFileWrite_HomeState( const char *filename ) {
 
 /*
 ===========
+FS_BaseDir_FOpenFileRead_HomeData
+
+Read-only open from fs_homedatapath alone (used by the visited-server layer
+under visited/<server>/<gamedir>/). When fp is NULL, checks existence and
+returns length without keeping a handle open.
+===========
+*/
+static long FS_BaseDir_FOpenFileRead_HomeData( const char *filename, fileHandle_t *fp )
+{
+	char			*ospath;
+	FILE			*filep;
+	fileHandle_t	f;
+
+	if ( !fs_searchpaths ) {
+		Com_Error( ERR_FATAL, "Filesystem call made without initialization" );
+	}
+	if ( !fs_homedatapath || !fs_homedatapath->string[0] ) {
+		if ( fp ) {
+			*fp = 0;
+		}
+		return -1;
+	}
+
+	ospath = FS_BaseDir_BuildOSPath( fs_homedatapath->string, filename );
+	filep = Sys_FOpen( ospath, "rb" );
+	if ( !filep ) {
+		if ( fp ) {
+			*fp = 0;
+		}
+		return -1;
+	}
+
+	if ( !fp ) {
+		long len = FS_fplength( filep );
+
+		fclose( filep );
+		return len;
+	}
+
+	S_ClearSoundBuffer();
+	f = FS_HandleForFile();
+	fsh[f].zipFile = qfalse;
+	fsh[f].handleSync = qfalse;
+	fsh[f].handleFiles.file.o = filep;
+	Q_strncpyz( fsh[f].name, filename, sizeof( fsh[f].name ) );
+	*fp = f;
+	return FS_filelength( f );
+}
+
+/*
+===========
 FS_BaseDir_FOpenFileRead
 
 Search for a file somewhere below the home path then base path
@@ -9915,6 +9966,37 @@ static qboolean FS_NameIs( const char *qpath, size_t length, const char *name ) 
 	return strlen( name ) == length && !Q_stricmpn( qpath, name, length );
 }
 
+// the remote server the client is currently connected to (fingerprint or
+// addr-<hash>), or "" when not visiting a remote server
+static char	fs_visitedServer[MAX_QPATH];
+
+void FS_SetVisitedServer( const char *id ) {
+	if ( !id || !id[0] ) {
+		fs_visitedServer[0] = '\0';
+		return;
+	}
+	Q_strncpyz( fs_visitedServer, id, sizeof( fs_visitedServer ) );
+}
+
+const char *FS_VisitedServer( void ) {
+	return fs_visitedServer;
+}
+
+static qboolean FS_VisitedQPath( const char *qpath, char *out, int outSize ) {
+	const char	*clean;
+	int			n;
+
+	if ( !fs_visitedServer[0] || !qpath ) {
+		return qfalse;
+	}
+	clean = FS_SkipPathPrefix( qpath );
+	if ( !clean[0] || FS_CheckDirTraversal( clean ) || strchr( clean, ':' ) ) {
+		return qfalse;
+	}
+	n = Com_sprintf( out, outSize, "visited/%s/%s/%s", fs_visitedServer, FS_GetCurrentGameDir(), clean );
+	return n > 0 && n < outSize;
+}
+
 /*
 ===========
 FS_IsEngineFile
@@ -9938,9 +10020,9 @@ qboolean FS_IsEngineFile( const char *qpath ) {
 
 	qpath = FS_SkipPathPrefix( qpath );
 
-	// servers/ and visited/ as directories
+	// servers/ and visited/ as directories (or bare names when listing)
 	length = strcspn( qpath, "/\\" );
-	if ( qpath[length] ) {
+	{
 		size_t	folder = FS_NameLength( qpath, length );
 
 		if ( FS_NameIs( qpath, folder, "servers" ) || FS_NameIs( qpath, folder, "visited" ) ) {
@@ -10006,6 +10088,33 @@ int FS_VM_FOpenFile( const vm_t *vm, const char *qpath, fileHandle_t *f, fsMode_
 	if ( mode != FS_READ && *FS_ServerDir() && COM_CompareExtension( qpath, ".log" ) &&
 		!Q_stricmp( FS_SkipPathPrefix( qpath ), FS_SkipPathPrefix( Cvar_VariableString( "g_log" ) ) ) ) {
 		r = FS_FOpenFileWriteMode( FS_ServerQPath( FS_SkipPathPrefix( qpath ) ), f, mode, qtrue );
+	} else if ( fs_visitedServer[0] && ( !vm || Q_stricmp( vm->name, "qagame" ) != 0 ) ) {
+		// client VM loose files go under visited/<server>/<gamedir>/ so one
+		// remote server cannot read or overwrite another's or the player's
+		char	visitedPath[MAX_OSPATH];
+
+		if ( mode != FS_READ ) {
+			if ( !FS_VisitedQPath( qpath, visitedPath, sizeof( visitedPath ) ) ) {
+				Com_Printf( S_COLOR_YELLOW "WARNING: game code may not write %s\n", qpath );
+				if ( f ) {
+					*f = 0;
+				}
+				return -1;
+			}
+			r = FS_FOpenFileWriteMode( visitedPath, f, mode, qtrue );
+		} else {
+			if ( FS_VisitedQPath( qpath, visitedPath, sizeof( visitedPath ) ) ) {
+				r = FS_BaseDir_FOpenFileRead_HomeData( visitedPath, f );
+				if ( r >= 0 ) {
+					if ( f && *f ) {
+						fsh[*f].fileSize = r;
+						fsh[*f].owner = vm;
+					}
+					return r;
+				}
+			}
+			r = FS_FOpenFileByMode( qpath, f, mode );
+		}
 	} else {
 		r = FS_FOpenFileByMode( qpath, f, mode );
 	}
@@ -10013,6 +10122,91 @@ int FS_VM_FOpenFile( const vm_t *vm, const char *qpath, fileHandle_t *f, fsMode_
 		fsh[*f].owner = vm;
 	}
 	return r;
+}
+
+/*
+===========
+FS_VM_GetFileList
+
+A module's trap_FS_GetFileList: refuses traversal and engine directories
+(servers/, visited/), filters engine files from the result, and on a client
+connected to a remote server merges loose files from visited/<server>/<gamedir>/
+===========
+*/
+int FS_VM_GetFileList( const vm_t *vm, const char *path, const char *extension, char *listbuf, int bufsize ) {
+	fileList_t	list = { 0 };
+	char		**pFiles = NULL, **merged = NULL;
+	int			nFiles = 0, nMerged = 0, i, nTotal = 0, nLen, outCount = 0;
+	const char	*cleanPath;
+
+	if ( bufsize <= 0 ) {
+		return 0;
+	}
+	*listbuf = 0;
+	if ( !path ) {
+		return 0;
+	}
+	if ( Q_stricmp( path, "$modlist" ) == 0 ) {
+		return FS_GetModList( listbuf, bufsize );
+	}
+	if ( FS_CheckDirTraversal( path ) || strchr( path, ':' ) || FS_IsEngineFile( path ) ) {
+		return 0;
+	}
+
+	pFiles = FS_ListFiles( path, extension, &nFiles );
+	for ( i = 0; i < nFiles; i++ ) {
+		FileList_Add( &list, pFiles[i], qtrue );
+	}
+	FS_FreeFileList( pFiles );
+
+	cleanPath = FS_SkipPathPrefix( path );
+	if ( fs_visitedServer[0] && ( !vm || Q_stricmp( vm->name, "qagame" ) != 0 ) &&
+		fs_homedatapath && fs_homedatapath->string[0] ) {
+		char	rel[MAX_OSPATH];
+		int		n;
+
+		if ( cleanPath[0] ) {
+			n = Com_sprintf( rel, sizeof( rel ), "visited/%s/%s/%s", fs_visitedServer, FS_GetCurrentGameDir(), cleanPath );
+		} else {
+			n = Com_sprintf( rel, sizeof( rel ), "visited/%s/%s", fs_visitedServer, FS_GetCurrentGameDir() );
+		}
+		if ( n > 0 && n < (int)sizeof( rel ) ) {
+			char	*netpath = FS_BaseDir_BuildOSPath( fs_homedatapath->string, rel );
+			int		numSysFiles = 0;
+			char	**sysFiles = Sys_ListFiles( netpath, extension ? extension : "", NULL, &numSysFiles, qfalse );
+
+			for ( i = 0; i < numSysFiles; i++ ) {
+				FileList_Add( &list, sysFiles[i], qtrue );
+			}
+			Sys_FreeFileList( sysFiles );
+		}
+	}
+
+	merged = FileList_Done( &list, &nMerged );
+	for ( i = 0; i < nMerged; i++ ) {
+		char	full[MAX_OSPATH];
+
+		if ( cleanPath[0] ) {
+			Com_sprintf( full, sizeof( full ), "%s/%s", cleanPath, merged[i] );
+		} else {
+			Q_strncpyz( full, merged[i], sizeof( full ) );
+		}
+		if ( FS_IsEngineFile( full ) ) {
+			continue;
+		}
+		nLen = strlen( merged[i] ) + 1;
+		if ( nTotal + nLen + 1 < bufsize ) {
+			strcpy( listbuf, merged[i] );
+			listbuf += nLen;
+			nTotal += nLen;
+			outCount++;
+		} else {
+			FS_WarnListCut( path, extension, outCount, nMerged, bufsize );
+			break;
+		}
+	}
+	FS_FreeFileList( merged );
+	return outCount;
 }
 
 /*

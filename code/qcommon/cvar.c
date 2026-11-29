@@ -48,6 +48,12 @@ int			cvar_numIndexes;
 static	cvar_t	*hashTable[FILE_HASH_SIZE];
 
 static const cvarDefault_t	*cvar_profile;	// this platform's defaults (Cvar_SetProfile)
+static qboolean				cvar_visitedActive;	// connected to a remote server: isolate game/menu cvars
+static qboolean				cvar_visitedDirty;	// visited/<server>/<gamedir>.cfg needs writing
+
+static qboolean Cvar_IsVisitedSource( cvarSource_t source ) {
+	return cvar_visitedActive && ( source == CVAR_SOURCE_GAME || source == CVAR_SOURCE_MENU );
+}
 
 static void Cvar_MarkSaved( const cvar_t *var );
 cvar_t *Cvar_Unset( cvar_t *cv );
@@ -465,6 +471,10 @@ static void Cvar_DropLayers( cvar_t *var ) {
 	int	i;
 
 	Cvar_SetLayer( &var->serverString, NULL );
+	Cvar_SetLayer( &var->visitedString, NULL );
+	var->visitedSource = CVAR_SOURCE_DEFAULT;
+	var->visitedArchive = qfalse;
+	var->visitedCreated = qfalse;
 	for ( i = 0; i < CVAR_SERVER_LAYERS; i++ ) {
 		Cvar_SetLayer( &var->layerStrings[i], NULL );
 		Cvar_SetLayer( &var->layerOrigins[i], NULL );
@@ -600,6 +610,9 @@ static const char *Cvar_Resolve( const cvar_t *var ) {
 	}
 	if ( var->flags & CVAR_MAPVALUE ) {
 		return Cvar_MapValue( var, &source );
+	}
+	if ( var->visitedString ) {
+		return var->visitedString;
 	}
 	if ( var->userString ) {
 		return var->userString;
@@ -780,6 +793,10 @@ cvar_t *Cvar_Get( const char *var_name, const char *var_value, int flags ) {
 			}
 			Cvar_SetLayer( &var->resetString, var_value );
 			Cvar_SetLayer( &var->serverString, NULL );
+			Cvar_SetLayer( &var->visitedString, NULL );
+			var->visitedSource = CVAR_SOURCE_DEFAULT;
+			var->visitedArchive = qfalse;
+			var->visitedCreated = qfalse;
 			Cvar_ClearUser( var );
 			Cvar_SetLayer( &var->savedString, NULL );
 			var->untrusted = qfalse;
@@ -834,8 +851,11 @@ cvar_t *Cvar_Get( const char *var_name, const char *var_value, int flags ) {
 		
 		var->flags |= flags;
 		// a read only cvar's value is state, never the player's to save
-		if ( flags & CVAR_ROM )
+		if ( flags & CVAR_ROM ) {
 			Cvar_SetLayer( &var->savedString, NULL );
+			Cvar_SetLayer( &var->visitedString, NULL );
+			var->visitedArchive = qfalse;
+		}
 
 		// only allow one non-empty reset string without a warning
 		if ( !var->resetString[0] ) {
@@ -892,7 +912,10 @@ cvar_t *Cvar_Get( const char *var_name, const char *var_value, int flags ) {
 	var->value = atof (var->string);
 	var->integer = atoi(var->string);
 	var->resetString = CopyString( var_value );
-	var->serverString = var->userString = var->userOrigin = var->savedString = NULL;
+	var->serverString = var->visitedString = var->userString = var->userOrigin = var->savedString = NULL;
+	var->visitedSource = CVAR_SOURCE_DEFAULT;
+	var->visitedArchive = qfalse;
+	var->visitedCreated = qfalse;
 	var->lockOrigin = var->lockString = NULL;
 	var->startString = var->startOrigin = NULL;
 	var->startDecided = qfalse;
@@ -946,6 +969,9 @@ cvarSource_t Cvar_Source( const cvar_t *var ) {
 	if ( var->flags & CVAR_MAPVALUE ) {
 		Cvar_MapValue( var, &source );
 		return source;
+	}
+	if ( var->visitedString ) {
+		return var->visitedSource;
 	}
 	if ( var->userString ) {
 		return var->userSource;
@@ -1313,9 +1339,11 @@ static qboolean Cvar_MapWordRefused( const cvar_t *var, const char *value ) {
 
 static cvar_t *Cvar_SetVar( cvar_t *var, const char *value, cvarSource_t source, qboolean force ) {
 	int	serverLayer = Cvar_ServerLayer( source );
+	qboolean visited = Cvar_IsVisitedSource( source );
 	char **layer = source == CVAR_SOURCE_SERVER ? &var->serverString :
-		serverLayer >= 0 ? &var->layerStrings[serverLayer] : &var->userString;
-	qboolean saves, locked = var->lockOrigin &&
+		serverLayer >= 0 ? &var->layerStrings[serverLayer] :
+		visited ? &var->visitedString : &var->userString;
+	qboolean saves, clearingVisited, locked = var->lockOrigin &&
 		( source == CVAR_SOURCE_PLAYER || source == CVAR_SOURCE_TOOL || source == CVAR_SOURCE_SCRIPT );
 	char *old, words[MAX_STRING_CHARS];
 
@@ -1333,15 +1361,17 @@ static cvar_t *Cvar_SetVar( cvar_t *var, const char *value, cvarSource_t source,
 		value = Cvar_Validate( var, value, qtrue );
 	}
 	// a read only cvar's value is state, never saved, and can be large (a
-	// server's pak lists)
-	saves = source != CVAR_SOURCE_SCRIPT && source != CVAR_SOURCE_SESSION && source != CVAR_SOURCE_SERVER &&
-		source != CVAR_SOURCE_SYSTEM && serverLayer < 0 && !locked &&
+	// server's pak lists); a visited remote server's game/menu changes go to
+	// visited/<server>/<gamedir>.cfg instead of the player's shared settings
+	saves = !visited && source != CVAR_SOURCE_SCRIPT && source != CVAR_SOURCE_SESSION &&
+		source != CVAR_SOURCE_SERVER && source != CVAR_SOURCE_SYSTEM && serverLayer < 0 && !locked &&
 		!( var->flags & CVAR_ROM ) && !Cvar_SameString( var->savedString, value );
+	clearingVisited = !visited && layer == &var->userString && var->visitedString != NULL;
 	if ( source == CVAR_SOURCE_SERVER ) {
 		var->serverStale = qfalse;
 	}
 
-	if ( Cvar_SameString( *layer, value ) && !saves ) {
+	if ( Cvar_SameString( *layer, value ) && !saves && !clearingVisited ) {
 		return var;		// not changed
 	}
 
@@ -1379,7 +1409,25 @@ static cvar_t *Cvar_SetVar( cvar_t *var, const char *value, cvarSource_t source,
 		if ( value && var->userString && var->userSource == CVAR_SOURCE_GAME ) {
 			Cvar_ForgetUser( var );
 		}
+	} else if ( layer == &var->visitedString ) {
+		var->visitedSource = value ? source : CVAR_SOURCE_DEFAULT;
+		if ( !( var->flags & CVAR_ROM ) && ( ( var->flags & CVAR_ARCHIVE ) || var->visitedArchive ) ) {
+			var->visitedArchive = value != NULL;
+			cvar_visitedDirty = qtrue;
+			cvar_modifiedFlags |= CVAR_ARCHIVE;
+		}
 	} else if ( layer == &var->userString ) {
+		// a player/engine/session set overrides and drops any visited-server layer
+		if ( var->visitedString || var->visitedArchive ) {
+			Cvar_SetLayer( &var->visitedString, NULL );
+			var->visitedSource = CVAR_SOURCE_DEFAULT;
+			var->visitedArchive = qfalse;
+			if ( cvar_visitedActive ) {
+				cvar_visitedDirty = qtrue;
+				cvar_modifiedFlags |= CVAR_ARCHIVE;
+			}
+		}
+		var->visitedCreated = qfalse;
 		var->userSource = source;
 		Cvar_SetLayer( &var->userOrigin, NULL );
 		var->userConfigLine = qfalse;
@@ -1441,15 +1489,21 @@ cvar_t *Cvar_SetFrom( const char *var_name, const char *value, cvarSource_t sour
 
 	var = Cvar_FindVar (var_name);
 	if ( !var ) {
+		qboolean	visitedCreate = Cvar_IsVisitedSource( source );
+
 		if ( !value ) {
 			return NULL;
 		}
 		// create it, the player's with their value as its default until code
-		// registers it; with no default for engine code's forced set, so a
-		// registration gives it one and the value is saved
-		var = Cvar_Get( var_name, flags ? value : "", flags );
+		// registers it; with no default for engine code's forced set or a
+		// visited server's game/menu set, so a registration gives it one and
+		// leaving the server drops it cleanly
+		var = Cvar_Get( var_name, ( flags && !visitedCreate ) ? value : "", flags );
 		if ( !var ) {
 			return NULL;
+		}
+		if ( visitedCreate ) {
+			var->visitedCreated = qtrue;
 		}
 	}
 
@@ -1560,6 +1614,49 @@ void Cvar_EndServerValues( void ) {
 		var->serverStale = qfalse;
 		var = var->next;
 	}
+}
+
+/*
+============
+Cvar_BeginVisitedServer, Cvar_EndVisitedServer
+
+Isolates game/menu cvar changes while connected to a remote server into each
+cvar's visitedString layer (saved to visited/<server>/<gamedir>.cfg) without
+touching the player's shared userString or savedString. Leaving drops the
+layer and removes cvars created by that server's game/menu code.
+============
+*/
+void Cvar_BeginVisitedServer( void ) {
+	cvar_visitedActive = qtrue;
+	cvar_visitedDirty = qfalse;
+}
+
+void Cvar_EndVisitedServer( void ) {
+	cvar_t	*var = cvar_vars;
+
+	cvar_visitedActive = qfalse;
+	cvar_visitedDirty = qfalse;
+	while ( var ) {
+		if ( var->visitedCreated ) {
+			var = Cvar_Unset( var );
+			continue;
+		}
+		if ( var->visitedString || var->visitedArchive ) {
+			Cvar_SetLayer( &var->visitedString, NULL );
+			var->visitedSource = CVAR_SOURCE_DEFAULT;
+			var->visitedArchive = qfalse;
+			Cvar_ApplyQuietly( var, qtrue, qtrue );
+		}
+		var = var->next;
+	}
+}
+
+qboolean Cvar_VisitedDirty( void ) {
+	return cvar_visitedDirty;
+}
+
+void Cvar_ClearVisitedDirty( void ) {
+	cvar_visitedDirty = qfalse;
 }
 
 /*
@@ -2470,6 +2567,9 @@ void Cvar_Why_f( void ) {
 	if ( var->serverString ) {
 		Cvar_PlainPrintf( "  the server requires \"%s" S_COLOR_WHITE "\" while you're on it\n", var->serverString );
 	}
+	if ( var->visitedString ) {
+		Cvar_PlainPrintf( "  this server's game code set \"%s" S_COLOR_WHITE "\" while you're on it\n", var->visitedString );
+	}
 	if ( var->userString && var->userSource == CVAR_SOURCE_SESSION ) {
 		Cvar_PlainPrintf( "  the command line set \"%s" S_COLOR_WHITE "\" for this run\n", var->userString );
 	} else if ( var->userString && var->userOrigin ) {
@@ -2605,7 +2705,16 @@ void Cvar_Set_f( void ) {
 	}
 	switch( cmd[3] ) {
 		case 'a':
-			if( !( v->flags & CVAR_ARCHIVE ) ) {
+			if ( cvar_visitedActive && Cmd_IsRestricted() ) {
+				if ( !( v->flags & CVAR_ROM ) && v->visitedString ) {
+					v->visitedArchive = qtrue;
+					cvar_visitedDirty = qtrue;
+					cvar_modifiedFlags |= CVAR_ARCHIVE;
+				}
+				if ( v->visitedCreated && !( v->flags & CVAR_ARCHIVE ) ) {
+					v->flags |= CVAR_ARCHIVE;
+				}
+			} else if ( !( v->flags & CVAR_ARCHIVE ) ) {
 				v->flags |= CVAR_ARCHIVE;
 				Cvar_MarkSaved( v );
 			}
@@ -2722,6 +2831,54 @@ void Cvar_WriteVariables( configText_t *config, int hideFlags, int scopes )
 			continue;
 		}
 		Com_sprintf (buffer, sizeof(buffer), "seta %s \"%s\"\n", var->name, value);
+		Com_ConfigAppend( config, buffer );
+	}
+}
+
+/*
+============
+Cvar_WriteVisitedVariables
+
+Appends a "seta variable value" line for each archived cvar set in the current
+visited remote server's layer, sorted by name, for visited/<server>/<gamedir>.cfg
+============
+*/
+void Cvar_WriteVisitedVariables( configText_t *config )
+{
+	static cvar_t	*sorted[MAX_CVARS];
+	cvar_t	*var;
+	char	buffer[1024];
+	int	count = 0, i;
+
+	for ( var = cvar_vars; var; var = var->next ) {
+		if ( var->name && Q_stricmp( var->name, "cl_cdkey" ) &&
+			!( var->flags & ( CVAR_ROM | CVAR_PROTECTED | CVAR_PRIVATE ) ) &&
+			var->visitedString && ( var->visitedArchive || ( var->flags & CVAR_ARCHIVE ) ) ) {
+			sorted[count++] = var;
+		}
+	}
+	qsort( sorted, count, sizeof( sorted[0] ), Cvar_CompareNames );
+
+	for ( i = 0; i < count; i++ ) {
+		const char	*value = sorted[i]->visitedString;
+
+		var = sorted[i];
+		if ( strpbrk( value, "\"\r\n" ) ) {
+			Com_Printf( S_COLOR_YELLOW "WARNING: value of variable "
+					"\"%s\" has a quote or a line break, not written to file\n", var->name );
+			continue;
+		}
+		if ( strstr( var->name, "//" ) || strstr( var->name, "/*" ) || strstr( var->name, "*/" ) ) {
+			Com_Printf( S_COLOR_YELLOW "WARNING: name of variable "
+					"\"%s\" has a comment, not written to file\n", var->name );
+			continue;
+		}
+		if ( strlen( var->name ) + strlen( value ) + 10 > sizeof( buffer ) ) {
+			Com_Printf( S_COLOR_YELLOW "WARNING: value of variable "
+					"\"%s\" too long to write to file\n", var->name );
+			continue;
+		}
+		Com_sprintf( buffer, sizeof( buffer ), "seta %s \"%s\"\n", var->name, value );
 		Com_ConfigAppend( config, buffer );
 	}
 }
@@ -3642,6 +3799,22 @@ void Cvar_Unset_f(void)
 	if(!cv)
 		return;
 	
+	if ( cvar_visitedActive && Cmd_IsRestricted() ) {
+		if ( cv->visitedCreated ) {
+			Cvar_Unset( cv );
+		} else if ( cv->visitedString || cv->visitedArchive ) {
+			Cvar_SetLayer( &cv->visitedString, NULL );
+			cv->visitedSource = CVAR_SOURCE_DEFAULT;
+			cv->visitedArchive = qfalse;
+			cvar_visitedDirty = qtrue;
+			cvar_modifiedFlags |= CVAR_ARCHIVE;
+			Cvar_ApplyQuietly( cv, qtrue, qtrue );
+		} else {
+			Com_Printf( "Error: %s: Variable %s is not user created.\n", Cmd_Argv( 0 ), cv->name );
+		}
+		return;
+	}
+
 	if(cv->flags & CVAR_USER_CREATED)
 		Cvar_Unset(cv);
 	else
@@ -3687,6 +3860,10 @@ static void Cvar_RestartKeeping(qboolean unsetVM, int keepFlags)
 			// and the command line's go, even under a server's rule that
 			// refuses a set (cheats), which still holds
 			Cvar_ClearUser( curvar );
+			Cvar_SetLayer( &curvar->visitedString, NULL );
+			curvar->visitedSource = CVAR_SOURCE_DEFAULT;
+			curvar->visitedArchive = qfalse;
+			curvar->visitedCreated = qfalse;
 			if ( curvar->savedString ) {
 				Cvar_SetLayer( &curvar->savedString, NULL );
 				Cvar_MarkSaved( curvar );
@@ -3707,6 +3884,7 @@ Cvar_Restart
 void Cvar_Restart(qboolean unsetVM)
 {
 	Cvar_RestartKeeping( unsetVM, 0 );
+	cvar_visitedDirty = qfalse;
 }
 
 /*
@@ -3714,11 +3892,35 @@ void Cvar_Restart(qboolean unsetVM)
 Cvar_Restart_f
 
 Resets all cvars to their hardcoded values; restricted text leaves the
-private and protected ones be, and a pak's config the protected ones
+private and protected ones be, and a pak's config the protected ones.
+While connected to a visited remote server, restricted text resets only
+that server's layer, leaving the player's shared settings untouched.
 ============
 */
 void Cvar_Restart_f(void)
 {
+	if ( cvar_visitedActive && Cmd_IsRestricted() ) {
+		cvar_t	*var = cvar_vars;
+
+		while ( var ) {
+			if ( var->visitedCreated ) {
+				var = Cvar_Unset( var );
+				cvar_visitedDirty = qtrue;
+				cvar_modifiedFlags |= CVAR_ARCHIVE;
+				continue;
+			}
+			if ( var->visitedString || var->visitedArchive ) {
+				Cvar_SetLayer( &var->visitedString, NULL );
+				var->visitedSource = CVAR_SOURCE_DEFAULT;
+				var->visitedArchive = qfalse;
+				cvar_visitedDirty = qtrue;
+				cvar_modifiedFlags |= CVAR_ARCHIVE;
+				Cvar_ApplyQuietly( var, qfalse, qtrue );
+			}
+			var = var->next;
+		}
+		return;
+	}
 	Cvar_RestartKeeping( qfalse, Cmd_IsRestricted() ? CVAR_PRIVATE | CVAR_PROTECTED :
 		Cmd_IsPakConfig() ? CVAR_PROTECTED : 0 );
 }
@@ -3859,6 +4061,8 @@ static void Cvar_ValidateLayers( cvar_t *var, qboolean keepSaved )
 	}
 	if ( var->serverString )
 		Cvar_SetLayer( &var->serverString, Cvar_Validate( var, var->serverString, qtrue ) );
+	if ( var->visitedString )
+		Cvar_SetLayer( &var->visitedString, Cvar_Validate( var, var->visitedString, qtrue ) );
 	if ( var->userString )
 		Cvar_SetLayer( &var->userString, Cvar_Validate( var, var->userString, qtrue ) );
 	if ( var->savedString && !keepSaved )
@@ -4209,7 +4413,12 @@ void Cvar_Register(vmCvar_t *vmCvar, const char *varName, const char *defaultVal
 			( cv->flags & CVAR_PROTECTED ) ? "protected" : "private",
 			varName, defaultValue, ( flags & ~cv->flags ) != 0 ? " and new flags" : "" );
 	} else {
+		qboolean existed = cv != NULL;
+
 		cv = Cvar_Get(varName, defaultValue, flags | CVAR_VM_CREATED);
+		if ( !existed && cv && cvar_visitedActive ) {
+			cv->visitedCreated = qtrue;
+		}
 	}
 
 	if (!vmCvar)

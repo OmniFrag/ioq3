@@ -50,6 +50,10 @@ extern	qboolean	chat_team;
 extern	int			chat_playerNum;
 
 void Key_WriteBindings( configText_t *config );
+void Key_WriteVisitedBindings( configText_t *config );
+void Key_ClearVisitedBindings( void );
+qboolean Key_VisitedBindingsDirty( void );
+void Key_ClearVisitedDirty( void );
 qboolean Key_SetBinding( int keynum, const char *binding );
 char *Key_GetBinding( int keynum );
 qboolean Key_IsDown( int keynum );

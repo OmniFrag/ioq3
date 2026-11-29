@@ -1735,30 +1735,49 @@ void CL_Disconnect( qboolean showMainMenu ) {
 	Cvar_BeginServerValues();
 	Cvar_EndServerValues();
 
-	// allow cheats locally
-	Cvar_Set( "sv_cheats", "1" );
+	{
+		qboolean	reinitUI = qfalse;
 
-	// not connected to a pure server anymore
-	cl_connectedToPureServer = qfalse;
+		// unload the remote server's modules and drop any queued restricted
+		// commands while the visited layer is still active, so CG_SHUTDOWN /
+		// UI_SHUTDOWN cannot write into shared settings after leaving
+		if ( *FS_VisitedServer() ) {
+			reinitUI = showMainMenu && uivm != NULL;
+			CL_ShutdownCGame();
+			CL_ShutdownUI();
+			Cbuf_ClearRestricted();
+			Com_LeaveVisitedServer();
+		}
+
+		// allow cheats locally
+		Cvar_Set( "sv_cheats", "1" );
+
+		// not connected to a pure server anymore
+		cl_connectedToPureServer = qfalse;
 
 #ifdef USE_VOIP
-	// not connected to voip server anymore.
-	clc.voipEnabled = qfalse;
+		// not connected to voip server anymore.
+		clc.voipEnabled = qfalse;
 #endif
 
-	// Stop recording any video
-	if( CL_VideoRecording( ) ) {
-		// Finish rendering current frame
-		SCR_UpdateScreen( );
-		CL_CloseAVI( );
+		// Stop recording any video
+		if( CL_VideoRecording( ) ) {
+			// Finish rendering current frame
+			SCR_UpdateScreen( );
+			CL_CloseAVI( );
+		}
+
+		CL_UpdateGUID( NULL, 0 );
+
+		if(!noGameRestart) {
+			CL_OldGame();
+			if ( reinitUI && !uivm && cls.rendererStarted && !com_errorEntered ) {
+				CL_InitUI();
+			}
+		} else {
+			noGameRestart = qfalse;
+		}
 	}
-
-	CL_UpdateGUID( NULL, 0 );
-
-	if(!noGameRestart)
-		CL_OldGame();
-	else
-		noGameRestart = qfalse;
 }
 
 
@@ -4762,6 +4781,40 @@ static void CL_ContentServer( void ) {
 
 /*
 =================
+CL_EnterVisitedServer
+
+Enters the per-server isolated layer (visited/<id>/) for a remote server:
+its proven Ed25519 key fingerprint, or for a classic server without a session
+key, a hash of its resolved address and port. Local listen servers stay in the
+player's own home.
+=================
+*/
+static void CL_EnterVisitedServer( void ) {
+	char	id[MAX_QPATH];
+
+	if ( clc.netchan.remoteAddress.type == NA_LOOPBACK ) {
+		Com_LeaveVisitedServer();
+		return;
+	}
+	if ( clc.sessionProven ) {
+		char	fp[IDENT_FINGERPRINT_SIZE];
+
+		Ident_Fingerprint( clc.serverKey, fp );
+		Q_strncpyz( id, fp, sizeof( id ) );
+	} else {
+		const char	*addr = NET_AdrToStringwPort( clc.netchan.remoteAddress );
+		byte		digest[SHA256_DIGEST_SIZE];
+		char		hex[SHA256_HEX_SIZE];
+
+		Com_SHA256Buffer( addr, strlen( addr ), digest );
+		Com_SHA256Hex( digest, hex );
+		Com_sprintf( id, sizeof( id ), "addr-%.20s", hex );
+	}
+	Com_EnterVisitedServer( id );
+}
+
+/*
+=================
 CL_CandidateChosen
 
 A candidate connect's server, the address that answered: what goes by the
@@ -5428,6 +5481,7 @@ void CL_ConnectionlessPacket( netadr_t from, msg_t *msg ) {
 		clc.lastPacketSentTime = -9999;		// send first packet immediately
 		LAN_RecentServer( clc.servername, clc.serverAddress, clc.expectedFingerprint );
 		CL_ContentServer();
+		CL_EnterVisitedServer();
 		return;
 	}
 
