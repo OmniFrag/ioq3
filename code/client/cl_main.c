@@ -5108,8 +5108,29 @@ static qboolean CL_SessionAnswer( netadr_t from, msg_t *msg ) {
 	line = va( "session %d %d\n", clc.challenge, Cvar_VariableIntegerValue( "net_qport" ) );
 	MSG_WriteData( &out, line, (int)strlen( line ) );
 	MSG_WriteByte( &out, SESSION_VERSION );
-	written = Noise_WriteMessage( hs, finish, Session_WriteClientPayload( finish, Com_DeviceKey()->pub, info ),
-		out.data + out.cursize, out.maxsize - out.cursize );
+	{
+		identKey_t			derivedKey;
+		noiseStatic_t		derivedStatic;
+		const identKey_t	*clientKey = Com_DeviceKey();
+
+		// On the shared central web page, derive a distinct device key per
+		// server from identity.key + serverKey so servers cannot correlate the
+		// player across visits. Native clients and host-served pages keep a
+		// single device key (docs/design/one-site.md, section 4).
+		if ( *Com_WebCentral() ) {
+			Ident_DeriveForServer( &derivedKey, clientKey, key );
+			Session_Static( &derivedKey, &derivedStatic );
+			hs->s = &derivedStatic;
+			clientKey = &derivedKey;
+		}
+		written = Noise_WriteMessage( hs, finish, Session_WriteClientPayload( finish, clientKey->pub, info ),
+			out.data + out.cursize, out.maxsize - out.cursize );
+		if ( clientKey == &derivedKey ) {
+			hs->s = NULL;
+			Ident_Wipe( &derivedKey, sizeof( derivedKey ) );
+			Ident_Wipe( &derivedStatic, sizeof( derivedStatic ) );
+		}
+	}
 	Ident_Wipe( finish, sizeof( finish ) );
 	Ident_Wipe( info, sizeof( info ) );
 	if ( written < 0 || !Noise_Split( hs, clc.sendKey, clc.receiveKey ) ) {

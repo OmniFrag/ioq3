@@ -40,6 +40,20 @@ void Ident_KeyFromSeed( identKey_t *key, const byte seed[IDENT_KEY_SIZE] ) {
 	crypto_ed25519_key_pair( key->secret, key->pub, copy );
 }
 
+void Ident_DeriveForServer( identKey_t *out, const identKey_t *master, const byte serverKey[IDENT_KEY_SIZE] ) {
+	static const char	domain[] = IDENT_SERVER_KEY_DOMAIN;
+	crypto_blake2b_ctx	ctx;
+	byte				seed[IDENT_KEY_SIZE];
+
+	crypto_blake2b_keyed_init( &ctx, sizeof( seed ), master->secret, IDENT_KEY_SIZE );
+	crypto_blake2b_update( &ctx, (const byte *)domain, sizeof( domain ) );
+	crypto_blake2b_update( &ctx, serverKey, IDENT_KEY_SIZE );
+	crypto_blake2b_final( &ctx, seed );
+	Ident_KeyFromSeed( out, seed );
+	Ident_Wipe( &ctx, sizeof( ctx ) );
+	Ident_Wipe( seed, sizeof( seed ) );
+}
+
 qboolean Ident_ValidKey( const byte key[IDENT_KEY_SIZE] ) {
 	// R the identity point, S 0: with h 0, [S]B - [h]A is the identity, which
 	// R matches, so the equation holds exactly when A decodes to a point
