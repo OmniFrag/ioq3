@@ -817,6 +817,10 @@ qboolean VM_IsLinked( const vm_t *vm ) {
 	return vm && vm->linked;
 }
 
+const char *VM_Name( const vm_t *vm ) {
+	return vm ? vm->name : "";
+}
+
 // MSVC defines __SANITIZE_ADDRESS__ too, but has no __attribute__, and
 // can't build linked modules
 #if defined( __SANITIZE_ADDRESS__ ) && defined( __GNUC__ )
