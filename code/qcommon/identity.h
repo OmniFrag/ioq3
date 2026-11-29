@@ -46,6 +46,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define IDENT_KNOWN_FILE	"known_servers.txt"	// a client's, at the home config base's root
 
 #define IDENT_PURPOSE_DOMAIN	"OmniFrag purpose v1"	// Ident_SignPurpose's
+#define IDENT_SERVER_KEY_DOMAIN	"OmniFrag server key v1"	// Ident_DeriveForServer's
 
 // a key pair: the secret never leaves its file but as this
 typedef struct identKey_s {
@@ -54,6 +55,10 @@ typedef struct identKey_s {
 } identKey_t;
 
 void		Ident_KeyFromSeed( identKey_t *key, const byte seed[IDENT_KEY_SIZE] );
+// Derive a deterministic per-server Ed25519 device keypair from the master
+// device key's seed and the server's Ed25519 public key (used by the shared
+// central web page so two servers cannot link the same browser by device key).
+void		Ident_DeriveForServer( identKey_t *out, const identKey_t *master, const byte serverKey[IDENT_KEY_SIZE] );
 // Whether a key a peer gives is a real Ed25519 one, a point on the curve
 // with its y canonical, as libsodium refuses others: one that isn't can
 // never sign, so it's never stored or shown
