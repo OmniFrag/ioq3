@@ -2847,8 +2847,10 @@ fs_lastFileSearch)
 ===========
 */
 static qboolean FS_TryRead( searchpath_t *search, const char *filename, fileHandle_t *file, qboolean uniqueFILE,
-	qboolean isExec, qboolean isLocalConfig, long *len )
+	qboolean isExec, qboolean isLocalConfig, qboolean noRef, long *len )
 {
+	int	referenced;
+
 	// autoexec.cfg and q3config.cfg can only be loaded outside of pk3
 	// files and pk3dirs, which come with the game, a mod or a download
 	if ( isLocalConfig && FS_IsGameContent( search ) ) {
@@ -2858,7 +2860,11 @@ static qboolean FS_TryRead( searchpath_t *search, const char *filename, fileHand
 	if ( isExec && search->pack && search->pack->cached && FS_CachePakRefuses( search->pack, filename ) ) {
 		return qfalse;
 	}
+	referenced = ( noRef && search->pack ) ? search->pack->referenced : 0;
 	*len = FS_FOpenFileReadDir( filename, search, file, uniqueFILE, qfalse );
+	if ( noRef && search->pack ) {
+		search->pack->referenced = referenced;
+	}
 	if ( file == NULL ? *len > 0 : *len >= 0 && *file ) {
 		fs_lastFileSearch = search;
 		return qtrue;
@@ -2931,7 +2937,7 @@ FS_FOpenFileRead, which for exec passes over the configs in the content
 cache's paks, but default.cfg
 ===========
 */
-static long FS_FOpenFileReadAs(const char *filename, fileHandle_t *file, qboolean uniqueFILE, qboolean isExec)
+static long FS_FOpenFileReadAs(const char *filename, fileHandle_t *file, qboolean uniqueFILE, qboolean isExec, qboolean noRef)
 {
 	searchpath_t *search, *paks[INDEX_MAX_PAKS];
 	long len;
@@ -2945,7 +2951,7 @@ static long FS_FOpenFileReadAs(const char *filename, fileHandle_t *file, qboolea
 	isLocalConfig = FS_IsLocalConfig( filename );
 	if ( FS_IndexPaks( filename, paks, &numPaks ) ) {
 		while ( ( search = FS_IndexNext( filename, paks, numPaks, &p, &d ) ) &&
-			!FS_TryRead( search, filename, file, uniqueFILE, isExec, isLocalConfig, &len ) ) {
+			!FS_TryRead( search, filename, file, uniqueFILE, isExec, isLocalConfig, noRef, &len ) ) {
 		}
 		FS_IndexChecked( filename, search, file == NULL, isExec, isLocalConfig );
 		if ( search ) {
@@ -2953,7 +2959,7 @@ static long FS_FOpenFileReadAs(const char *filename, fileHandle_t *file, qboolea
 		}
 	} else {
 		for ( search = FS_NextSearchFor( NULL, filename ); search; search = FS_NextSearchFor( search, filename ) ) {
-			if ( FS_TryRead( search, filename, file, uniqueFILE, isExec, isLocalConfig, &len ) ) {
+			if ( FS_TryRead( search, filename, file, uniqueFILE, isExec, isLocalConfig, noRef, &len ) ) {
 				return len;
 			}
 		}
@@ -2989,7 +2995,7 @@ separate file or a ZIP file.
 */
 long FS_FOpenFileRead(const char *filename, fileHandle_t *file, qboolean uniqueFILE)
 {
-	return FS_FOpenFileReadAs(filename, file, uniqueFILE, qfalse);
+	return FS_FOpenFileReadAs(filename, file, uniqueFILE, qfalse, qfalse);
 }
 
 /*
@@ -3512,9 +3518,10 @@ Filename are relative to the quake search path
 a null buffer will just return the file length without loading
 If searchPath is non-NULL search only in that specific search path
 With isExec, the search is exec's (FS_FOpenFileReadAs)
+With noRef, reading from a pak does not mark that pak as referenced
 ============
 */
-static long FS_ReadFileAs(const char *qpath, void *searchPath, qboolean unpure, qboolean isExec, void **buffer)
+static long FS_ReadFileAs(const char *qpath, void *searchPath, qboolean unpure, qboolean isExec, qboolean noRef, void **buffer)
 {
 	fileHandle_t	h;
 	searchpath_t	*search;
@@ -3585,12 +3592,16 @@ static long FS_ReadFileAs(const char *qpath, void *searchPath, qboolean unpure, 
 	if(search == NULL)
 	{
 		// look for it in the filesystem or pack files
-		len = FS_FOpenFileReadAs(qpath, &h, qfalse, isExec);
+		len = FS_FOpenFileReadAs(qpath, &h, qfalse, isExec, noRef);
 	}
 	else
 	{
 		// look for it in a specific search path only
+		int referenced = ( noRef && search->pack ) ? search->pack->referenced : 0;
 		len = FS_FOpenFileReadDir(qpath, search, &h, qfalse, unpure);
+		if ( noRef && search->pack ) {
+			search->pack->referenced = referenced;
+		}
 	}
 
 	if ( h == 0 ) {
@@ -3662,7 +3673,7 @@ If searchPath is non-NULL search only in that specific search path
 */
 long FS_ReadFileDir(const char *qpath, void *searchPath, qboolean unpure, void **buffer)
 {
-	return FS_ReadFileAs(qpath, searchPath, unpure, qfalse, buffer);
+	return FS_ReadFileAs(qpath, searchPath, unpure, qfalse, qfalse, buffer);
 }
 
 /*
@@ -3680,6 +3691,18 @@ long FS_ReadFile(const char *qpath, void **buffer)
 
 /*
 ============
+FS_ReadFileNoRef
+
+FS_ReadFile without marking any pak referenced: for server-side files
+(configs, metadata, scripts) that clients should not be asked to download.
+============
+*/
+long FS_ReadFileNoRef( const char *qpath, void **buffer ) {
+	return FS_ReadFileAs( qpath, NULL, qfalse, qfalse, qtrue, buffer );
+}
+
+/*
+============
 FS_ReadConfig
 
 FS_ReadFile for exec: it passes over the configs in the content cache's
@@ -3687,7 +3710,7 @@ paks, but default.cfg, to the next place that has the file
 ============
 */
 long FS_ReadConfig( const char *qpath, void **buffer ) {
-	return FS_ReadFileAs( qpath, NULL, qfalse, qtrue, buffer );
+	return FS_ReadFileAs( qpath, NULL, qfalse, qtrue, qfalse, buffer );
 }
 
 /*
