@@ -538,6 +538,14 @@ void Hooks_ClientConnecting( void ) {
 	HOOKS_CALL( clientConnecting, () );
 }
 
+void Hooks_ClientServerCommand( const char *text ) {
+	HOOKS_CALL( clientServerCommand, ( text ) );
+}
+
+void Hooks_ClientConfigstring( int index, const char *value ) {
+	HOOKS_CALL( clientConfigstring, ( index, value ) );
+}
+
 // not what a print hook prints, which would call it again
 void Hooks_Print( const char *text ) {
 	if ( hooks_activeCount && !hooks_printing ) {

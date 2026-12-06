@@ -246,6 +246,7 @@ void CL_ConfigstringModified( void ) {
 		CL_SystemInfoChanged();
 	}
 
+	Hooks_ClientConfigstring( index, cl.gameState.stringData + cl.gameState.stringOffsets[ index ] );
 }
 
 

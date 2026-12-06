@@ -91,6 +91,13 @@ const char *CL_ExtConfigString( int index ) {
 	return cl.gameState.stringData + cl.gameState.stringOffsets[index];
 }
 
+void CL_ExtSendClientCommand( const char *text ) {
+	if ( clc.state < CA_CONNECTED || clc.demoplaying || !text || !text[0] ) {
+		return;
+	}
+	CL_AddReliableCommand( text, qfalse );
+}
+
 int CL_ExtSnapshotEntities( entityState_t *out, int max ) {
 	int	i, count;
 

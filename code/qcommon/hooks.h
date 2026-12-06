@@ -364,6 +364,13 @@ typedef struct {
 	// extension can take back what the connect would carry, such as a
 	// password meant for another server. CL_ExtConnect's own calls it too
 	void		(*clientConnecting)( void );
+	// A reliable server command arrived on the client (CL_ParseCommandString),
+	// before cgame asks for it, including while connecting, loading or with
+	// third-party game modules
+	void		(*clientServerCommand)( const char *text );
+	// A configstring was set on the client: each one from a gamestate, and
+	// each subsequent update in CL_ConfigstringModified
+	void		(*clientConfigstring)( int index, const char *value );
 
 	// The client's renderer, frame and input, in a client build only. The
 	// renderer's table and window are client/cl_ext.h's CL_ExtRenderer and
@@ -506,6 +513,8 @@ void	Hooks_ClientStateChanged( connstate_t state );
 void	Hooks_DemoPlayback( qboolean playing );
 void	Hooks_ClientLeft( extLeft_t kind, const char *reason );
 void	Hooks_ClientConnecting( void );
+void	Hooks_ClientServerCommand( const char *text );
+void	Hooks_ClientConfigstring( int index, const char *value );
 void	Hooks_RendererStarted( void );
 void	Hooks_RendererStopping( qboolean destroyWindow );
 void	Hooks_Draw( extDrawPoint_t point, int stereo );
@@ -622,6 +631,9 @@ void		CL_ExtSetPointerMode( qboolean cursor, qboolean drawn );
 void		CL_ExtSetTextFocus( qboolean focused, const int rect[4] );
 // a configstring of the gamestate, "" for none or one out of range
 const char	*CL_ExtConfigString( int index );
+// queues a reliable client command to the server (never runs a local console
+// command); ignored while disconnected or playing a demo
+void		CL_ExtSendClientCommand( const char *text );
 // the last snapshot's entities, at most max of them, in the game; returns
 // how many, 0 with none
 int		CL_ExtSnapshotEntities( entityState_t *out, int max );

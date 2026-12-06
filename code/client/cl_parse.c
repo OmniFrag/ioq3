@@ -570,6 +570,7 @@ void CL_ParseGamestate( msg_t *msg ) {
 			cl.gameState.stringOffsets[ i ] = cl.gameState.dataCount;
 			Com_Memcpy( cl.gameState.stringData + cl.gameState.dataCount, s, len + 1 );
 			cl.gameState.dataCount += len + 1;
+			Hooks_ClientConfigstring( i, cl.gameState.stringData + cl.gameState.stringOffsets[ i ] );
 		} else if ( cmd == svc_baseline ) {
 			newnum = MSG_ReadBits( msg, GENTITYNUM_BITS );
 			if ( newnum < 0 || newnum >= MAX_GENTITIES ) {
@@ -951,6 +952,7 @@ void CL_ParseCommandString( msg_t *msg ) {
 
 	index = seq & (MAX_RELIABLE_COMMANDS-1);
 	Q_strncpyz( clc.serverCommands[ index ], s, sizeof( clc.serverCommands[ index ] ) );
+	Hooks_ClientServerCommand( clc.serverCommands[ index ] );
 
 	// the cgame asks for commands only as snapshots come, and none comes
 	// after the server drops the client: a disconnect before the first,
