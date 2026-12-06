@@ -668,7 +668,9 @@ void SV_SendClientSnapshot( client_t *client ) {
 #endif
 
 	if ( client->numModDatagrams > 0 ) {
-		if ( !msg.overflowed && ( client->ofx & OFX_MOD_DATAGRAM ) && !SV_ClientDownloading( client ) ) {
+		if ( !msg.overflowed &&
+			( client->netchan.remoteAddress.type == NA_LOOPBACK || ( client->ofx & OFX_MOD_DATAGRAM ) ) &&
+			!SV_ClientDownloading( client ) ) {
 			int	i, written = 0;
 			int	budget = ( msg.maxsize - msg.cursize ) / 2;
 

@@ -1082,7 +1082,7 @@ void CL_ParseServerMessage( msg_t *msg ) {
 #endif
 			break;
 		case svc_ofModData:
-			if ( !( clc.ofx & OFX_MOD_DATAGRAM ) ) {
+			if ( !( clc.ofx & OFX_MOD_DATAGRAM ) && clc.netchan.remoteAddress.type != NA_LOOPBACK && !clc.demoplaying ) {
 				Com_Error( ERR_DROP, "CL_ParseServerMessage: Illegible server message" );
 			} else {
 				char	channel[EXT_MAX_MOD_CHANNEL + 1];

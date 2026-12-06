@@ -2279,7 +2279,8 @@ void SV_ExtClientPrint( int clientNum, const char *text ) {
 qboolean SV_ExtClientSupportsModDatagram( int clientNum ) {
 	client_t	*cl = SV_ExtClient( clientNum );
 
-	return cl && cl->netchan.remoteAddress.type != NA_BOT && ( cl->ofx & OFX_MOD_DATAGRAM );
+	return cl && cl->netchan.remoteAddress.type != NA_BOT &&
+		( cl->netchan.remoteAddress.type == NA_LOOPBACK || ( cl->ofx & OFX_MOD_DATAGRAM ) );
 }
 
 qboolean SV_ExtSendModDatagram( int clientNum, const char *channel, const void *data, int length ) {
@@ -2287,7 +2288,8 @@ qboolean SV_ExtSendModDatagram( int clientNum, const char *channel, const void *
 	size_t		chLen;
 	int			i, slot;
 
-	if ( !cl || cl->netchan.remoteAddress.type == NA_BOT || !( cl->ofx & OFX_MOD_DATAGRAM ) ) {
+	if ( !cl || cl->netchan.remoteAddress.type == NA_BOT ||
+		( cl->netchan.remoteAddress.type != NA_LOOPBACK && !( cl->ofx & OFX_MOD_DATAGRAM ) ) ) {
 		return qfalse;
 	}
 	if ( !channel || !channel[0] ) {
