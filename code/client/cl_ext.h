@@ -34,6 +34,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 const refexport_t	*CL_ExtRenderer( void );
 // the window's size and the renderer's limits, as the game modules get them
 const glconfig_t	*CL_ExtGlconfig( void );
+// client local sound playback for engine extensions (0 when sound isn't ready
+// or the name is empty)
+sfxHandle_t		CL_ExtRegisterSound( const char *name );
+void			CL_ExtStartLocalSound( sfxHandle_t sfx );
 
 // A game module's renderer call, for the moduleRender hook: kind says which,
 // and which fields hold its arguments. Pointers are the module's, valid

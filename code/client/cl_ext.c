@@ -36,6 +36,20 @@ const glconfig_t *CL_ExtGlconfig( void ) {
 	return &cls.glconfig;
 }
 
+sfxHandle_t CL_ExtRegisterSound( const char *name ) {
+	if ( !cls.soundStarted || !name || !name[0] ) {
+		return 0;
+	}
+	return S_RegisterSound( name, qfalse );
+}
+
+void CL_ExtStartLocalSound( sfxHandle_t sfx ) {
+	if ( !cls.soundStarted || sfx <= 0 ) {
+		return;
+	}
+	S_StartLocalSound( sfx, CHAN_LOCAL_SOUND );
+}
+
 void CL_ExtSafeArea( int rect[4] ) {
 	CL_GetSafeArea( rect );
 }
