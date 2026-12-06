@@ -172,6 +172,12 @@ typedef struct {
 	// processes, and calls nothing in the engine, printing included.
 	void		(*abandon)( const char *reason );
 
+	// After a non-fatal ERR_DROP longjmp unwound the frame out of any hook
+	// (Hooks_FrameAborted), once hooks_depth has been cleared. Stateful
+	// extensions can reset in-flight call state immediately rather than
+	// waiting for the next map load or shutdown. Must not raise an error.
+	void		(*frameAborted)( void );
+
 	// A dedicated server's own settings, kept the extension's way in place
 	// of the engine's q3config_server.cfg. read is called where the configs
 	// run, before init and under --check too, and again on a reload (reload
@@ -403,12 +409,13 @@ typedef struct {
 	// of one of them with its arguments (args[0] is the number, args[1] on
 	// the module's), checked with qcommon.h's VMA_ and VMV_ macros, whose
 	// errors name the call by its key. Linked modules and QVMs both call
-	// it. The hooks after it (moduleShutdown on) are the client's modules'
-	// alone
+	// it. The hooks after moduleShutdown (moduleAsset on) are the client's
+	// modules' alone
 	const extModuleCall_t	*moduleCalls;
 	intptr_t	(*moduleCall)( extModule_t module, int trap, intptr_t *args );
-	// A module is shutting down, its own shutdown run: a map's end, a
-	// vid_restart, a disconnect, the ui's restart, quit
+	// A module is shutting down, its own shutdown run: a map's end
+	// (EXT_MODULE_GAME too), a vid_restart, a disconnect, the ui's
+	// restart, quit
 	void		(*moduleShutdown)( extModule_t module );
 
 	// The modules' renderer calls, as they make them. moduleAsset tells of

@@ -165,8 +165,20 @@ An error unwound the frame, out of any hook it ended in
 ===============
 */
 void Hooks_FrameAborted( void ) {
+	int	i;
+
 	Com_Memset( hooks_depth, 0, sizeof( hooks_depth ) );
 	hooks_printing = qfalse;
+	if ( !hooks_activeCount ) {
+		return;
+	}
+	for ( i = 0; engineExtensions[i]; i++ ) {
+		if ( hooks_active[i] && engineExtensions[i]->frameAborted ) {
+			hooks_depth[i]++;
+			engineExtensions[i]->frameAborted();
+			hooks_depth[i]--;
+		}
+	}
 }
 
 /*

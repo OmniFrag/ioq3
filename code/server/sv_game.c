@@ -1377,6 +1377,7 @@ void SV_ShutdownGameProgs( void ) {
 		return;
 	}
 	VM_Call( gvm, GAME_SHUTDOWN, qfalse );
+	Hooks_ModuleShutdown( EXT_MODULE_GAME );
 	if ( sv_gameFactsRefused > 1 ) {
 		Com_Printf( "Refused %d game facts\n", sv_gameFactsRefused );
 	}
