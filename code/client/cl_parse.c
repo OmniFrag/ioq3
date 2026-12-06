@@ -37,6 +37,7 @@ char *svc_strings[256] = {
 	"svc_voipSpeex",
 	"svc_voipOpus",
 	"svc_ofManifest",
+	"svc_ofModData",
 };
 
 void SHOWNET( msg_t *msg, char *s) {
@@ -1079,6 +1080,30 @@ void CL_ParseServerMessage( msg_t *msg ) {
 #ifdef USE_VOIP
 			CL_ParseVoip( msg, !clc.voipEnabled );
 #endif
+			break;
+		case svc_ofModData:
+			if ( !( clc.ofx & OFX_MOD_DATAGRAM ) ) {
+				Com_Error( ERR_DROP, "CL_ParseServerMessage: Illegible server message" );
+			} else {
+				char	channel[EXT_MAX_MOD_CHANNEL + 1];
+				byte	payload[EXT_MAX_MOD_PAYLOAD];
+				int		len;
+
+				Q_strncpyz( channel, MSG_ReadString( msg ), sizeof( channel ) );
+				len = MSG_ReadShort( msg );
+				if ( msg->overflowed || len < 0 || len > EXT_MAX_MOD_PAYLOAD ) {
+					Com_Error( ERR_DROP, "CL_ParseServerMessage: bad svc_ofModData length %i", len );
+				}
+				if ( len > 0 ) {
+					MSG_ReadData( msg, payload, len );
+					if ( msg->overflowed ) {
+						Com_Error( ERR_DROP, "CL_ParseServerMessage: truncated svc_ofModData" );
+					}
+				}
+				if ( channel[0] ) {
+					Hooks_ClientModDatagram( channel, payload, len );
+				}
+			}
 			break;
 		}
 	}

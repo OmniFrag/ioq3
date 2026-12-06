@@ -392,6 +392,7 @@ enum svc_ops_e {
 
 // OmniFrag's, only to clients that negotiated it (ofx)
 	svc_ofManifest,		// [32 bytes] in a gamestate: the content manifest's SHA-256
+	svc_ofModData,		// [string channel] [short len] [len bytes] unreliable mod datagram (OFX_MOD_DATAGRAM)
 };
 
 

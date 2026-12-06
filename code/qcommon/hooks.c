@@ -546,6 +546,10 @@ void Hooks_ClientConfigstring( int index, const char *value ) {
 	HOOKS_CALL( clientConfigstring, ( index, value ) );
 }
 
+void Hooks_ClientModDatagram( const char *channel, const byte *data, int length ) {
+	HOOKS_CALL( clientModDatagram, ( channel, data, length ) );
+}
+
 // not what a print hook prints, which would call it again
 void Hooks_Print( const char *text ) {
 	if ( hooks_activeCount && !hooks_printing ) {

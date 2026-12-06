@@ -272,6 +272,15 @@ typedef struct client_s {
 	int queuedVoipIndex;
 #endif
 
+	// latest-wins unreliable mod datagrams queued for the next snapshot (OFX_MOD_DATAGRAM)
+#define SV_MAX_MOD_DATAGRAMS 16
+	struct {
+		char	channel[EXT_MAX_MOD_CHANNEL + 1];
+		byte	data[EXT_MAX_MOD_PAYLOAD];
+		int		length;
+	} modDatagrams[SV_MAX_MOD_DATAGRAMS];
+	int				numModDatagrams;
+
 	int				oldServerTime;
 	qboolean		csUpdated[MAX_CONFIGSTRINGS];
 	qboolean		proxied;		// it connected through a trusted proxy, which names its address

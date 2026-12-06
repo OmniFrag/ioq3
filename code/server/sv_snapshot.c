@@ -667,6 +667,31 @@ void SV_SendClientSnapshot( client_t *client ) {
 	SV_WriteVoipToClient( client, &msg );
 #endif
 
+	if ( client->numModDatagrams > 0 ) {
+		if ( !msg.overflowed && ( client->ofx & OFX_MOD_DATAGRAM ) && !SV_ClientDownloading( client ) ) {
+			int	i, written = 0;
+			int	budget = ( msg.maxsize - msg.cursize ) / 2;
+
+			for ( i = 0; i < client->numModDatagrams; i++ ) {
+				int	chLen = (int)strlen( client->modDatagrams[i].channel );
+				int	dLen = client->modDatagrams[i].length;
+				int	wireLen = 1 + chLen + 1 + 2 + dLen;
+
+				if ( written + wireLen > budget || msg.cursize + wireLen > msg.maxsize - 128 ) {
+					break;
+				}
+				MSG_WriteByte( &msg, svc_ofModData );
+				MSG_WriteString( &msg, client->modDatagrams[i].channel );
+				MSG_WriteShort( &msg, dLen );
+				if ( dLen > 0 ) {
+					MSG_WriteData( &msg, client->modDatagrams[i].data, dLen );
+				}
+				written += wireLen;
+			}
+		}
+		client->numModDatagrams = 0;
+	}
+
 	// check for overflow: a client that fell behind (a stall) has more
 	// commands than fit with its snapshot. Send it the commands alone, up
 	// to half the message, until they fit with one; an emptied message

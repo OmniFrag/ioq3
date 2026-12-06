@@ -40,6 +40,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define MAX_GAME_FACT_NAME		15
 #define MAX_GAME_FACTS_PER_FRAME	256
 
+// unreliable server->client mod datagram limits (OFX_MOD_DATAGRAM / svc_ofModData)
+#define EXT_MAX_MOD_CHANNEL		32
+#define EXT_MAX_MOD_PAYLOAD		512
+
 // where in the client's frame the draw hook is called (cl_scrn.c)
 typedef enum {
 	EXT_DRAW_GAME,	// after cgame's frame, or the ui's connect screen while connecting
@@ -371,6 +375,9 @@ typedef struct {
 	// A configstring was set on the client: each one from a gamestate, and
 	// each subsequent update in CL_ConfigstringModified
 	void		(*clientConfigstring)( int index, const char *value );
+	// An unreliable mod datagram arrived on the client (svc_ofModData,
+	// negotiated via OFX_MOD_DATAGRAM); data holds length raw bytes
+	void		(*clientModDatagram)( const char *channel, const byte *data, int length );
 
 	// The client's renderer, frame and input, in a client build only. The
 	// renderer's table and window are client/cl_ext.h's CL_ExtRenderer and
@@ -515,6 +522,7 @@ void	Hooks_ClientLeft( extLeft_t kind, const char *reason );
 void	Hooks_ClientConnecting( void );
 void	Hooks_ClientServerCommand( const char *text );
 void	Hooks_ClientConfigstring( int index, const char *value );
+void	Hooks_ClientModDatagram( const char *channel, const byte *data, int length );
 void	Hooks_RendererStarted( void );
 void	Hooks_RendererStopping( qboolean destroyWindow );
 void	Hooks_Draw( extDrawPoint_t point, int stereo );
@@ -761,6 +769,12 @@ qboolean	SV_ExtClientIdentity( int clientNum, byte key[32] );
 qboolean	SV_ExtClientBrowser( int clientNum );
 // prints text on a client's console only, as print does; nothing for none
 void	SV_ExtClientPrint( int clientNum, const char *text );
+// whether this client negotiated OFX_MOD_DATAGRAM (svc_ofModData)
+qboolean	SV_ExtClientSupportsModDatagram( int clientNum );
+// queues a latest-wins unreliable mod datagram for the client's next snapshot;
+// returns qfalse if the client is absent, a bot, lacks OFX_MOD_DATAGRAM, or
+// arguments exceed EXT_MAX_MOD_CHANNEL / EXT_MAX_MOD_PAYLOAD
+qboolean	SV_ExtSendModDatagram( int clientNum, const char *channel, const void *data, int length );
 // a line to every player, as the server's own: in the middle of their
 // screens (cp) with center, else on their consoles and chat (print), quotes
 // made ' as SV_ExtClientPrint makes them; nothing with no map running

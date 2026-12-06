@@ -50,7 +50,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define OFX_CONTENT		0x00000001u	// content protocol version 1
 // 0x00000002u was the first key proof, deleted before a release: never reused
 #define OFX_SESSION		0x00000004u	// the session's handshake and seal (session.h)
-#define OFX_BUILD		( OFX_CONTENT | OFX_SESSION )	// the bits this build has
+#define OFX_MOD_DATAGRAM	0x00000008u	// unreliable server->client mod datagrams (svc_ofModData)
+#define OFX_BUILD		( OFX_CONTENT | OFX_SESSION | OFX_MOD_DATAGRAM )	// the bits this build has
 
 // the digits of ofk: a connection's 64-bit content key in lowercase hex,
 // the most significant first, as the content datagrams' key field holds

@@ -2276,6 +2276,55 @@ void SV_ExtClientPrint( int clientNum, const char *text ) {
 	}
 }
 
+qboolean SV_ExtClientSupportsModDatagram( int clientNum ) {
+	client_t	*cl = SV_ExtClient( clientNum );
+
+	return cl && cl->netchan.remoteAddress.type != NA_BOT && ( cl->ofx & OFX_MOD_DATAGRAM );
+}
+
+qboolean SV_ExtSendModDatagram( int clientNum, const char *channel, const void *data, int length ) {
+	client_t	*cl = SV_ExtClient( clientNum );
+	size_t		chLen;
+	int			i, slot;
+
+	if ( !cl || cl->netchan.remoteAddress.type == NA_BOT || !( cl->ofx & OFX_MOD_DATAGRAM ) ) {
+		return qfalse;
+	}
+	if ( !channel || !channel[0] ) {
+		return qfalse;
+	}
+	chLen = strlen( channel );
+	if ( chLen > EXT_MAX_MOD_CHANNEL ) {
+		return qfalse;
+	}
+	if ( length < 0 || length > EXT_MAX_MOD_PAYLOAD || ( length > 0 && !data ) ) {
+		return qfalse;
+	}
+	// latest-wins per channel so high-frequency updates coalesce cleanly
+	slot = -1;
+	for ( i = 0; i < cl->numModDatagrams; i++ ) {
+		if ( !strcmp( cl->modDatagrams[i].channel, channel ) ) {
+			slot = i;
+			break;
+		}
+	}
+	if ( slot < 0 ) {
+		if ( cl->numModDatagrams < SV_MAX_MOD_DATAGRAMS ) {
+			slot = cl->numModDatagrams++;
+		} else {
+			memmove( &cl->modDatagrams[0], &cl->modDatagrams[1],
+				( SV_MAX_MOD_DATAGRAMS - 1 ) * sizeof( cl->modDatagrams[0] ) );
+			slot = SV_MAX_MOD_DATAGRAMS - 1;
+		}
+	}
+	Q_strncpyz( cl->modDatagrams[slot].channel, channel, sizeof( cl->modDatagrams[slot].channel ) );
+	if ( length > 0 ) {
+		Com_Memcpy( cl->modDatagrams[slot].data, data, length );
+	}
+	cl->modDatagrams[slot].length = length;
+	return qtrue;
+}
+
 int SV_ExtClientPing( int clientNum ) {
 	client_t	*cl = SV_ExtClient( clientNum );
 

@@ -1028,6 +1028,7 @@ void SV_FreeClient(client_t *client)
 	
 	client->queuedVoipPackets = 0;
 #endif
+	client->numModDatagrams = 0;
 
 	SV_Netchan_FreeQueue(client);
 	SV_CloseDownload(client);
