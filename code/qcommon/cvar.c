@@ -634,7 +634,10 @@ static cvar_t *Cvar_ApplyQuietly( cvar_t *var, qboolean force, qboolean quiet ) 
 	const char *value = Cvar_Resolve( var );
 
 	if ( !strcmp( value, var->string ) ) {
-		Cvar_SetLayer( &var->latchedString, NULL );
+		if ( var->latchedString ) {
+			Cvar_SetLayer( &var->latchedString, NULL );
+			Hooks_CvarChanged( var );
+		}
 		return var;
 	}
 
@@ -650,6 +653,7 @@ static cvar_t *Cvar_ApplyQuietly( cvar_t *var, qboolean force, qboolean quiet ) 
 			Cvar_SetLayer( &var->latchedString, value );
 			var->modified = qtrue;
 			var->modificationCount++;
+			Hooks_CvarChanged( var );
 		}
 		return var;
 	}
@@ -660,6 +664,7 @@ static cvar_t *Cvar_ApplyQuietly( cvar_t *var, qboolean force, qboolean quiet ) 
 	Cvar_SetLayer( &var->string, value );
 	var->value = atof( var->string );
 	var->integer = atoi( var->string );
+	Hooks_CvarChanged( var );
 
 	return var;
 }
@@ -954,6 +959,8 @@ cvar_t *Cvar_Get( const char *var_name, const char *var_value, int flags ) {
 
 	var->hashPrev = NULL;
 	hashTable[hash] = var;
+
+	Hooks_CvarChanged( var );
 
 	return var;
 }
@@ -3736,6 +3743,7 @@ cvar_t *Cvar_Unset(cvar_t *cv)
 
 	// note what types of cvars have been modified (userinfo, archive, serverinfo, systeminfo)
 	cvar_modifiedFlags |= cv->flags;
+	Hooks_CvarChanged( cv );
 
 	if(cv->name)
 		Z_Free(cv->name);

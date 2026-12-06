@@ -333,6 +333,12 @@ typedef struct {
 	// keep it cheap
 	void		(*print)( const char *text );
 
+	// A cvar was created (Cvar_Get), its live or latched value changed
+	// (Cvar_ApplyQuietly), or it is being unset (Cvar_Unset, while var->name
+	// is still valid). Never called before init or after shutdown, and bounded
+	// against recursion (depth 8). Keep it cheap and do not unset var inside it.
+	void		(*cvarChanged)( const cvar_t *var );
+
 	// What the client does, called in a client build only, at the start
 	// of the client's frame for what changed since the last: so a state
 	// the client passes within one frame, as CA_LOADING usually is, isn't
@@ -495,6 +501,7 @@ qboolean	Hooks_Connectionless( const netadr_t *from, qboolean proxied );
 // the same for a packet the client doesn't handle
 qboolean	Hooks_ClientConnectionless( const netadr_t *from, qboolean proxied );
 void	Hooks_Print( const char *text );
+void	Hooks_CvarChanged( const cvar_t *var );
 void	Hooks_ClientStateChanged( connstate_t state );
 void	Hooks_DemoPlayback( qboolean playing );
 void	Hooks_ClientLeft( extLeft_t kind, const char *reason );

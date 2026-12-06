@@ -37,6 +37,10 @@ static int	hooks_idleMsec = -1;
 static int	hooks_depth[MAX_ENGINE_EXTENSIONS];
 // the print hooks are running, so what they print isn't passed to them
 static qboolean	hooks_printing;
+// nesting depth of cvarChanged hooks, capped so cascading sets cannot loop
+static int	hooks_cvarDepth;
+// an active extension has a cvarChanged hook
+static qboolean	hooks_wantCvarChanged;
 // per-extension opt-in for moduleRender (bitmask over engineExtensions[])
 static uint32_t	hooks_moduleRenderWanted;
 static uint32_t	hooks_moduleRenderMask;
@@ -112,6 +116,9 @@ void Hooks_Init( void ) {
 	Hooks_CheckModuleCalls();
 	hooks_moduleRenderWanted = 0;
 	hooks_moduleRenderMask = 0;
+	hooks_wantDraw = qfalse;
+	hooks_wantCvarChanged = qfalse;
+	hooks_cvarDepth = 0;
 	for ( i = 0; engineExtensions[i]; i++ ) {
 		if ( engineExtensions[i]->moduleRender && !engineExtensions[i]->moduleRenderDynamic ) {
 			hooks_moduleRenderWanted |= 1u << i;
@@ -123,6 +130,9 @@ void Hooks_Init( void ) {
 			hooks_activeCount++;
 			if ( engineExtensions[i]->draw ) {
 				hooks_wantDraw = qtrue;
+			}
+			if ( engineExtensions[i]->cvarChanged ) {
+				hooks_wantCvarChanged = qtrue;
 			}
 		}
 	}
@@ -169,6 +179,7 @@ void Hooks_FrameAborted( void ) {
 
 	Com_Memset( hooks_depth, 0, sizeof( hooks_depth ) );
 	hooks_printing = qfalse;
+	hooks_cvarDepth = 0;
 	if ( !hooks_activeCount ) {
 		return;
 	}
@@ -194,6 +205,8 @@ void Hooks_Signal( void ) {
 	hooks_activeCount = 0;
 	hooks_moduleRenderMask = 0;
 	hooks_wantDraw = qfalse;
+	hooks_wantCvarChanged = qfalse;
+	hooks_cvarDepth = 0;
 }
 
 /*
@@ -231,6 +244,8 @@ void Hooks_Shutdown( const char *reason ) {
 	hooks_moduleRenderWanted = 0;
 	hooks_moduleRenderMask = 0;
 	hooks_wantDraw = qfalse;
+	hooks_wantCvarChanged = qfalse;
+	hooks_cvarDepth = 0;
 	for ( i = 0; engineExtensions[i]; i++ ) {
 		if ( !hooks_active[i] ) {
 			continue;
@@ -530,6 +545,15 @@ void Hooks_Print( const char *text ) {
 		HOOKS_CALL( print, ( text ) );
 		hooks_printing = qfalse;
 	}
+}
+
+void Hooks_CvarChanged( const cvar_t *var ) {
+	if ( !hooks_activeCount || !hooks_wantCvarChanged || !var || hooks_cvarDepth >= 8 ) {
+		return;
+	}
+	hooks_cvarDepth++;
+	HOOKS_CALL( cvarChanged, ( var ) );
+	hooks_cvarDepth--;
 }
 
 void Hooks_RendererStarted( void ) {
