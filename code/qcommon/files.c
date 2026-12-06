@@ -1110,6 +1110,26 @@ long FS_BaseDir_FOpenFileRead(const char *filename, fileHandle_t *fp)
 		fsh[f].handleSync = qfalse;
 	}
 
+	// mounted mod client paks live under e.g. mods/<id>/client.pk3 on disk
+	// while advertised to clients as <gamedir>/<pakBasename>.pk3
+	if ( !fsh[f].handleFiles.file.o && COM_CompareExtension( filename, ".pk3" ) ) {
+		searchpath_t	*search;
+		char			pakName[MAX_OSPATH];
+
+		for ( search = fs_searchpaths; search; search = search->next ) {
+			if ( !search->pack || search->pack->excluded ) {
+				continue;
+			}
+			Com_sprintf( pakName, sizeof( pakName ), "%s/%s.pk3",
+				search->pack->pakGamename, search->pack->pakBasename );
+			if ( !Q_stricmp( pakName, filename ) ) {
+				fsh[f].handleFiles.file.o = Sys_FOpen( search->pack->pakFilename, "rb" );
+				fsh[f].handleSync = qfalse;
+				break;
+			}
+		}
+	}
+
 	if (!fsh[f].handleFiles.file.o)
 	{
 		f = 0;
@@ -9072,6 +9092,138 @@ void FS_TouchFileInPak( const char *filename, int flags ) {
 			return;
 		}
 	}
+}
+
+/*
+=====================
+FS_ReferencePak
+
+Marks an already-loaded non-excluded pak as referenced by its basename
+(case-insensitive, with or without ".pk3").
+=====================
+*/
+qboolean FS_ReferencePak( const char *pakBasename ) {
+	searchpath_t	*search;
+	char			base[MAX_QPATH];
+	size_t			len;
+	qboolean		found = qfalse;
+
+	if ( !fs_searchpaths || !pakBasename || !pakBasename[0] ) {
+		return qfalse;
+	}
+	Q_strncpyz( base, pakBasename, sizeof( base ) );
+	len = strlen( base );
+	if ( len > 4 && !Q_stricmp( base + len - 4, ".pk3" ) ) {
+		base[len - 4] = '\0';
+	}
+	for ( search = fs_searchpaths; search; search = search->next ) {
+		if ( search->pack && !search->pack->excluded && !Q_stricmp( search->pack->pakBasename, base ) ) {
+			search->pack->referenced |= FS_GENERAL_REF;
+			found = qtrue;
+		}
+	}
+	return found;
+}
+
+/*
+=====================
+FS_MountModPak
+
+Mounts a mod's client asset pak from relPath (e.g. "mods/<id>/client.pk3")
+under the active game directories as <fs_gamedir>/<pakBasename>.pk3, marks it
+referenced, and rebuilds the pak file index. Refuses paks containing QVM code
+or invalid paths.
+=====================
+*/
+qboolean FS_MountModPak( const char *relPath, const char *pakBasename ) {
+	searchpath_t	*search;
+	pack_t			*pak;
+	char			base[64];
+	size_t			i, len;
+
+	if ( !fs_searchpaths || !relPath || !relPath[0] || !pakBasename || !pakBasename[0] ) {
+		return qfalse;
+	}
+	if ( FS_CheckDirTraversal( relPath ) || relPath[0] == '/' || relPath[0] == '\\' || strchr( relPath, ':' ) ) {
+		return qfalse;
+	}
+	if ( !COM_CompareExtension( relPath, ".pk3" ) ) {
+		return qfalse;
+	}
+	len = strlen( pakBasename );
+	if ( len == 0 || len >= sizeof( base ) ) {
+		return qfalse;
+	}
+	for ( i = 0; i < len; i++ ) {
+		char c = pakBasename[i];
+		if ( !( ( c >= 'a' && c <= 'z' ) || ( c >= '0' && c <= '9' ) || c == '_' || c == '-' ) ) {
+			return qfalse;
+		}
+	}
+	Q_strncpyz( base, pakBasename, sizeof( base ) );
+	if ( !FS_ValidDownloadPak( fs_gamedir, base ) ) {
+		return qfalse;
+	}
+
+	// already mounted for this map
+	for ( search = fs_searchpaths; search; search = search->next ) {
+		if ( search->pack && !search->pack->excluded &&
+			!Q_stricmp( search->pack->pakGamename, fs_gamedir ) &&
+			!Q_stricmp( search->pack->pakBasename, base ) ) {
+			search->pack->referenced |= FS_GENERAL_REF;
+			return qtrue;
+		}
+	}
+
+	// locate relPath in fs_searchpaths directory priority order (homepath before basepath)
+	for ( search = fs_searchpaths; search; search = search->next ) {
+		char		*ospath;
+		FILE		*probe;
+		int			root;
+		const char	*rootPath;
+		searchpath_t *entry;
+
+		if ( !search->dir ) {
+			continue;
+		}
+		ospath = FS_BuildOSPath( search->dir->path, search->dir->gamedir, relPath );
+		probe = Sys_FOpen( ospath, "rb" );
+		if ( !probe ) {
+			continue;
+		}
+		fclose( probe );
+
+		pak = FS_LoadZipFile( ospath, base, search->dir->fullpath, fs_gamedir );
+		if ( !pak ) {
+			return qfalse;
+		}
+		if ( pak->holdsCode ) {
+			Com_Printf( S_COLOR_YELLOW "WARNING: mod client pak %s contains VM code; refusing to mount\n", relPath );
+			FS_FreePak( pak );
+			return qfalse;
+		}
+		for ( root = 1; root < (int)ARRAY_LEN( fs_contentRoots ); root++ ) {
+			if ( ( rootPath = FS_ContentRootPath( root ) ) != NULL &&
+				!Q_stricmp( rootPath, search->dir->path ) ) {
+				break;
+			}
+		}
+		pak->contentRoot = ( root < (int)ARRAY_LEN( fs_contentRoots ) ) ? root : 0;
+		pak->referenced = FS_GENERAL_REF;
+
+		entry = Z_Malloc( sizeof( searchpath_t ) );
+		entry->pack = pak;
+		entry->next = fs_searchpaths;
+		fs_searchpaths = entry;
+		fs_packFiles += pak->numfiles;
+
+		FS_IndexBuild();
+		FS_DirsBuild();
+		Com_Printf( "Mounted mod client pak %s as %s/%s.pk3 (%i files)\n",
+			relPath, pak->pakGamename, pak->pakBasename, pak->numfiles );
+		return qtrue;
+	}
+	return qfalse;
 }
 
 /*

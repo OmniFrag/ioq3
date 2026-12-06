@@ -843,7 +843,7 @@ and names, which clients load only from, and the referenced ones, which
 they download; as each map starts, and under --check, as one would
 ================
 */
-static void SV_SetPureLists( void ) {
+void SV_SetPureLists( void ) {
 	const char	*p;
 	int			excluded;
 

@@ -479,6 +479,7 @@ qboolean SV_PureActive( void );
 const char *SV_ServerInfo( void );	// SV_FixServerInfo's of the serverinfo cvars
 // the systeminfo string clients are sent, deciding first whether this map
 // plays as not pure, sv_pure 0 in it then (sv.pureOff)
+void SV_SetPureLists( void );
 const char *SV_SystemInfo( void );
 // sv_trustedProxies (P8): parsed when it changes, and forgotten, with
 // every route through a proxy, as the server stops

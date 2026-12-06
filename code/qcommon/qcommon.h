@@ -1703,6 +1703,13 @@ const char *FS_ReferencedPakNames( void );
 int FS_ExcludePaks( const char *list );
 const char *FS_ExcludedPakWith( const char *filename );
 void FS_TouchFileInPak( const char *filename, int flags );
+// mounts a mod's client asset pak from relPath (under the active game
+// directories, e.g. "mods/<id>/client.pk3") as <fs_gamedir>/<pakBasename>.pk3
+// and marks it referenced so it enters sv_referencedPaks and the SHA-256
+// content manifest; refuses paks containing VM bytecode
+qboolean FS_MountModPak( const char *relPath, const char *pakBasename );
+// marks an already-loaded non-excluded pak as referenced by its basename
+qboolean FS_ReferencePak( const char *pakBasename );
 void FS_HashPaks( void );
 // at a map load, queues the paks the pak index lacks to be hashed (content.h)
 const char *FS_ContentRootPath( int root );

@@ -775,6 +775,12 @@ qboolean	SV_ExtClientSupportsModDatagram( int clientNum );
 // returns qfalse if the client is absent, a bot, lacks OFX_MOD_DATAGRAM, or
 // arguments exceed EXT_MAX_MOD_CHANNEL / EXT_MAX_MOD_PAYLOAD
 qboolean	SV_ExtSendModDatagram( int clientNum, const char *channel, const void *data, int length );
+// mounts a mod's client asset pak from relPath (e.g. "mods/<id>/client.pk3")
+// as <fs_gamedir>/<pakBasename>.pk3, marks it referenced, and includes it in
+// the pure lists and SHA-256 content manifest
+qboolean	SV_ExtMountModPak( const char *relPath, const char *pakBasename );
+// marks an already-loaded pak as referenced for clients and the content manifest
+qboolean	SV_ExtReferencePak( const char *pakBasename );
 // a line to every player, as the server's own: in the middle of their
 // screens (cp) with center, else on their consoles and chat (print), quotes
 // made ' as SV_ExtClientPrint makes them; nothing with no map running

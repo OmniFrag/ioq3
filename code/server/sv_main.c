@@ -2325,6 +2325,32 @@ qboolean SV_ExtSendModDatagram( int clientNum, const char *channel, const void *
 	return qtrue;
 }
 
+static void SV_RefreshContentAfterPakChange( void ) {
+	if ( sv.state == SS_GAME ) {
+		SV_SetPureLists();
+		FS_HashPaks();
+		SV_ContentBuildManifest();
+		SV_SetConfigstring( CS_SYSTEMINFO, SV_SystemInfo() );
+		cvar_modifiedFlags &= ~CVAR_SYSTEMINFO;
+	}
+}
+
+qboolean SV_ExtMountModPak( const char *relPath, const char *pakBasename ) {
+	if ( !FS_MountModPak( relPath, pakBasename ) ) {
+		return qfalse;
+	}
+	SV_RefreshContentAfterPakChange();
+	return qtrue;
+}
+
+qboolean SV_ExtReferencePak( const char *pakBasename ) {
+	if ( !FS_ReferencePak( pakBasename ) ) {
+		return qfalse;
+	}
+	SV_RefreshContentAfterPakChange();
+	return qtrue;
+}
+
 int SV_ExtClientPing( int clientNum ) {
 	client_t	*cl = SV_ExtClient( clientNum );
 
