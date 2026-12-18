@@ -2,15 +2,12 @@ uniform sampler2D u_DiffuseMap;		// the filters' result before the glass: the fr
 uniform sampler2D u_GlassStateMap;	// the glass pass: this frame's state; the state pass: the frame before's
 uniform sampler2D u_GlassScreenMap;	// the state pass: the screen drawn at MEAN_SIZE, for its mean
 
-// A glass filter's two passes (tr_ui2d_layers.c), written from published
-// math: u_GlassPass 0 the glass, the composite's last pass, into its
-// destination; 1 its state, the column of three texels of a glass in the
-// state texture, just before. The ideas are two open-source Flutter packages'
-// (MIT): a hairline just inside the edge, a second, weaker lobe of light
-// facing away, and light or dark chosen with two thresholds; and those of
-// a later version of one and an Android library (Apache-2.0): a flat face
-// with only the band at the rim bending, along the edge's normal. The notes
-// name them
+// A glass filter's two passes (tr_ui2d_layers.c): u_GlassPass 0 the glass,
+// the composite's last pass, into its destination; 1 its state, the column
+// of three texels of a glass in the state texture, just before. The face
+// reads its own place; a convex superellipse bevel at the rim refracts rays
+// inward by Snell's law with optional RGB dispersion, clamped inside the
+// pane, lit by a thin directional specular rim and continuous Fresnel edge
 uniform int    u_GlassPass;
 uniform vec4   u_Color;			// the composite's opacity
 uniform float  u_ColorScale;		// tr.frameLight: the 2D draws display white at this
@@ -20,9 +17,12 @@ uniform float  u_ColorScale;		// tr.frameLight: the 2D draws display white at th
 // and top left
 uniform vec4   u_GlassBox;
 uniform vec4   u_GlassRadii;
-// the band's width and its mirror's, in pixels, within the limits for this
-// shape (R_GlassLimits2D); the highlight's and hairline's strength
-uniform vec4   u_GlassRim;
+// the bevel's width in pixels, highlight strength, and optional dark hairline
+uniform vec3   u_GlassRim;
+// convex Snell bevel optics: bevelPower (p), effective IOR, elevation (px), bevelHeight (px)
+uniform vec4   u_GlassOptics;
+// specular & dispersion: perimeter Fresnel floor, rimStroke (px), effective dispersion, optical lift
+uniform vec4   u_GlassSpec;
 // a pixel taken back to where it lies on the shape, about its center, rows
 // up: a row-major 2x2 matrix, the identity but while it wobbles
 uniform vec4   u_GlassDeform;
@@ -33,6 +33,10 @@ uniform vec4   u_GlassTint;		// the tint's least and most, its dark goal and its
 uniform int    u_GlassMode;		// 0 dark, 1 light, 2 either, by the state
 // a press's glow: where, rows up, the pixels it fades over, its strength
 uniform vec4   u_GlassGlow;
+// live hover cursor (x, y rows up, reach radius, strength) and click-origin
+// refractive ripple (x, y rows up, ring radius, strength)
+uniform vec4   u_GlassHover;
+uniform vec4   u_GlassRipple;
 uniform vec2   u_InvTargetRes;		// 1 / the 2D target's size
 uniform vec2   u_GlassStateCoord;	// the glass's first state texel's center; the others are rows above it
 // the state pass's steps this frame: the slow brightness's weight, the
@@ -64,6 +68,12 @@ vec3 Straight(vec4 texel)
 	return texel.a > 0.0 ? texel.rgb / (texel.a * u_ColorScale) : vec3(0.0);
 }
 
+float CornerRadius(vec2 p, float minHalf)
+{
+	return min(p.x < 0.0 ? (p.y < 0.0 ? u_GlassRadii.x : u_GlassRadii.w) : (p.y < 0.0 ? u_GlassRadii.y : u_GlassRadii.z),
+		minHalf);
+}
+
 // q's signed distance from a box around 0 with corners of radius r, and the
 // box's outward normal there
 float BoxDistance(vec2 q, vec2 halfSize, float r, out vec2 n)
@@ -78,17 +88,28 @@ float BoxDistance(vec2 q, vec2 halfSize, float r, out vec2 n)
 	return length(max(e, 0.0)) + min(max(e.x, e.y), 0.0) - r;
 }
 
-// the depth what the band shows at depth t lies at, below 0 outside the
-// edge: within the mirror m, what's outside mirrored in and squeezed; past
-// it, the inside from the edge to the face at the band's width b, squeezed
-// most next to the mirror (R_GlassLimits2D)
-float GlassDepth(float t, float m, float b)
+// Inward Snell displacement (in pixels along -nb) for a convex superellipse
+// bevel h(u) = (1 - (1 - u)^p)^(1/p), where u = t / rim goes from 0 at the
+// edge to 1 at the flat face. Bounded cleanly at t -> 0 and clamped within
+// the pane's opposite wall (maxDisp)
+float SnellDisp(float t, float rim, float p, float ior, float zBase, float hBevel, float maxDisp)
 {
-	float u = (b - t) / max(b - m, 1e-4);
+	if (t >= rim || rim <= 1e-4)
+		return 0.0;
+	float u = clamp(t / rim, 1e-3, 1.0 - 1e-4);
+	float om = 1.0 - u;
+	float omp = pow(om, p);
+	float oneMinus = max(1.0 - omp, 1e-5);
+	float h = pow(oneMinus, 1.0 / p);
+	float dhdu = pow(om, p - 1.0) * pow(oneMinus, 1.0 / p - 1.0);
+	float slope = (hBevel / rim) * dhdu;
+	float thetaI = atan(slope);
+	float sinT = clamp(sin(thetaI) / max(ior, 1.001), 0.0, 0.9999);
+	float thetaT = asin(sinT);
+	float alpha = max(thetaI - thetaT, 0.0);
+	float zEff = zBase + hBevel * h;
 
-	if (t < m)
-		return -GLASS2D_SQUEEZE * t;
-	return t - m * u * u * u;
+	return min(zEff * tan(alpha), maxDisp);
 }
 
 // a value from 0 to 1 in two 8-bit channels, and back
@@ -130,9 +151,7 @@ float ScreenLuma()
 
 // how much of a tint brings a backdrop whose brightness is y to its goal: a
 // dark tint only darkens and a light one only lightens, so a backdrop
-// already past the goal gets the least tint. (Lifting a backdrop darker than
-// a dark tint toward the goal would take the most, and the tint would jump
-// from the least to the most as the backdrop crossed the tint's brightness.)
+// already past the goal gets the least tint
 float TintAmount(float y, vec3 tint, float goal)
 {
 	float ty = dot(tint, LUMA);
@@ -200,32 +219,73 @@ void main()
 		return;
 	}
 
-	// the shape's own edge, and the band's shape, rounded at least as much as
-	// the band is wide, so a square corner bends smoothly around instead of
+	// the shape's own edge, and the bevel's shape, rounded at least as much as
+	// the bevel is wide, so a square corner bends smoothly around instead of
 	// creasing along its diagonal; a wobble's deformation taken back first,
-	// and the band's normal brought forward through it
+	// and the bevel's normal brought forward through it
 	vec2 q = gl_FragCoord.xy - (u_GlassBox.xy + halfSize);
 	q = vec2(dot(u_GlassDeform.xy, q), dot(u_GlassDeform.zw, q));
 	float minHalf = min(halfSize.x, halfSize.y);
-	float r = min(q.x < 0.0 ? (q.y < 0.0 ? u_GlassRadii.x : u_GlassRadii.w) : (q.y < 0.0 ? u_GlassRadii.y : u_GlassRadii.z),
-		minHalf);
-	float rim = u_GlassRim.x;
+	float r = CornerRadius(q, minHalf);
+	float rim = min(u_GlassRim.x, minHalf);
 	vec2 n, nb;
 	float d = BoxDistance(q, halfSize, r, n);
 	float db = BoxDistance(q, halfSize, min(max(r, rim), minHalf), nb);
 	float coverage = clamp(0.5 - d, 0.0, 1.0);
-	// how far round a corner: sin 2a for the normal's angle a, 0 along a
-	// side and 1 mid-corner, where the mirror widens to GLASS2D_CORNER times
-	float mirror = u_GlassRim.y * (1.0 + (GLASS2D_CORNER - 1.0) * 2.0 * abs(nb.x * nb.y));
 	nb = normalize(vec2(u_GlassDeform.x * nb.x + u_GlassDeform.z * nb.y, u_GlassDeform.y * nb.x + u_GlassDeform.w * nb.y));
 
-	// in the band each pixel reads the frost at the depth GlassDepth gives
-	// for its own, along the normal; on the face, x 0, it reads its own place
+	// optional expanding click-origin refractive wave, faded near the edge so
+	// refracted samples never step outside the pane's silhouette
+	float rippleRim = 0.0;
+	vec2 rippleUv = vec2(0.0);
+	if (u_GlassRipple.w > 0.001)
+	{
+		vec2 fromClick = gl_FragCoord.xy - u_GlassRipple.xy;
+		float rDist = length(fromClick);
+		float waveWidth = max(u_GlassSpec.y * 22.0, 14.0);
+		float ring = (rDist - u_GlassRipple.z) / waveWidth;
+		float env = u_GlassRipple.w * exp(-ring * ring);
+		vec2 rDir = rDist > 0.5 ? fromClick / rDist : vec2(0.0);
+		rippleUv = -rDir * (ring * env * (waveWidth * 0.34)) * smoothstep(0.0, 12.0, -d) * u_InvTargetRes;
+		rippleRim = env;
+	}
+
+	// in the bevel each pixel refracts inward along -nb by Snell's law, with
+	// optional RGB dispersion; on the face (t >= rim) it reads its own place
 	float t = max(-db, 0.0);
 	float x = 1.0 - min(t / max(rim, 1e-4), 1.0);
-	float s = t < rim ? GlassDepth(t, mirror, rim) : t;
-	vec2 at = var_TexCoord + nb * (t - s) * u_InvTargetRes;
-	vec3 c = Straight(texture2D(u_DiffuseMap, at));
+	float lift = u_GlassSpec.w;
+	vec3 c;
+	if (t < rim && u_GlassOptics.y > 1.001)
+	{
+		float p = u_GlassOptics.x;
+		float ior = u_GlassOptics.y;
+		float zBase = u_GlassOptics.z * (1.0 + 0.45 * lift);
+		float hBevel = u_GlassOptics.w;
+		float dispSpread = u_GlassSpec.z;
+		float maxDisp = max(2.0 * minHalf - t - 1.0, 0.0);
+
+		if (dispSpread > 0.001)
+		{
+			float dR = SnellDisp(t, rim, p, max(1.005, ior - dispSpread), zBase, hBevel, maxDisp);
+			float dG = SnellDisp(t, rim, p, ior, zBase, hBevel, maxDisp);
+			float dB = SnellDisp(t, rim, p, ior + dispSpread, zBase, hBevel, maxDisp);
+			c.r = Straight(texture2D(u_DiffuseMap, var_TexCoord - nb * dR * u_InvTargetRes + rippleUv)).r;
+			c.g = Straight(texture2D(u_DiffuseMap, var_TexCoord - nb * dG * u_InvTargetRes + rippleUv)).g;
+			c.b = Straight(texture2D(u_DiffuseMap, var_TexCoord - nb * dB * u_InvTargetRes + rippleUv)).b;
+		}
+		else
+		{
+			float disp = SnellDisp(t, rim, p, ior, zBase, hBevel, maxDisp);
+			c = Straight(texture2D(u_DiffuseMap, var_TexCoord - nb * disp * u_InvTargetRes + rippleUv));
+		}
+	}
+	else
+	{
+		c = Straight(texture2D(u_DiffuseMap, var_TexCoord + rippleUv));
+	}
+
+	vec3 cRaw = c;
 
 	// the tint: as much as brings the backdrop's average from its tint
 	// brightness to the goal, the dark look and the light one, mixed by the
@@ -237,20 +297,55 @@ void main()
 	c = c * (1.0 - mix(darkAmount, lightAmount, look)) +
 		mix(darkAmount * u_GlassDarkColor, lightAmount * u_GlassLightColor, look);
 
-	// the highlight, lit from a fixed side: a line just inside the edge,
-	// strongest facing the light and weaker facing away, and a glow over the
-	// band; and a press's glow, on the rim most, fading with its distance
-	float l = dot(nb, u_GlassLight);
-	float lit = max(l, 0.0), away = max(-l, 0.0);
-	float lobe = lit * lit * lit + 0.45 * away * away * away;
-	float band = exp(-(-d - 1.5) * (-d - 1.5) / 1.5) + 0.2 * x;
-	vec2 g = (gl_FragCoord.xy - u_GlassGlow.xy) / u_GlassGlow.z;
-	float glow = u_GlassGlow.w * exp(-dot(g, g)) * (0.3 + 0.7 * min(band, 1.0));
-	c += (1.0 - c) * clamp(u_GlassRim.z * lobe * band + glow, 0.0, 1.0);
+	// the highlight: a thin specular line just inside the edge, steered by
+	// live hover cursor proximity with caustic glint, world-lit arena rim
+	// reflections, lift-boosted specular, click ripple flash, and press glow
+	vec2 lightDir = u_GlassLight;
+	float stroke = max(u_GlassSpec.y, 0.25);
+	float edgeNorm = (max(-d, 0.0) - 0.55 * stroke) / (0.65 * stroke);
+	float sharpRim = exp(-edgeNorm * edgeNorm);
+	float bevelSheen = 0.08 * x * x;
+	float hoverCaustic = 0.0;
+	if (u_GlassHover.w > 0.001)
+	{
+		vec2 paneCenter = u_GlassBox.xy + halfSize;
+		vec2 toPtr = u_GlassHover.xy - paneCenter;
+		vec2 nPtr;
+		float dPtr = BoxDistance(toPtr, halfSize, CornerRadius(toPtr, minHalf), nPtr);
+		float prox = u_GlassHover.w * exp(-max(dPtr, 0.0) / max(u_GlassHover.z * 0.85, 1.0));
+		float ptrLen = length(toPtr);
+		if (ptrLen > 4.0)
+		{
+			vec2 ptrDir = toPtr / ptrLen;
+			float steer = 0.55 * prox * smoothstep(4.0, 36.0, ptrLen);
+			vec2 blended = mix(u_GlassLight, ptrDir, steer);
+			float bLen = length(blended);
+			if (bLen > 0.001)
+				lightDir = blended / bLen;
+		}
+		vec2 gh = (gl_FragCoord.xy - u_GlassHover.xy) / u_GlassHover.z;
+		float hSpot = u_GlassHover.w * exp(-dot(gh, gh));
+		hoverCaustic = hSpot * (0.34 * sharpRim + 0.07 * bevelSheen);
+	}
 
-	// a dark hairline just inside the edge, over the light, so the edge
-	// stays drawn while a press's glow brightens the rim around it
-	c *= 1.0 - u_GlassRim.w * (1.0 - smoothstep(0.0, 1.5, -d));
+	float cMax = max(max(cRaw.r, cRaw.g), max(cRaw.b, 0.001));
+	vec3 envChroma = mix(vec3(1.0), cRaw / cMax, clamp(cMax * 1.4, 0.0, 1.0));
+	vec3 rimColor = mix(vec3(1.0), envChroma, 0.34);
+
+	float l = dot(nb, lightDir);
+	float lit = max(l, 0.0), away = max(-l, 0.0);
+	float lobe = lit * lit * lit + 0.55 * away * away * away + u_GlassSpec.x;
+	vec2 g = (gl_FragCoord.xy - u_GlassGlow.xy) / u_GlassGlow.z;
+	float glow = u_GlassGlow.w * exp(-dot(g, g)) * (0.3 + 0.7 * min(sharpRim + bevelSheen, 1.0));
+	float liftBoost = 1.0 + 0.18 * lift;
+	float spec = u_GlassRim.y * liftBoost * lobe * sharpRim +
+		u_GlassRim.y * (0.35 + 0.15 * lift) * lobe * bevelSheen +
+		hoverCaustic + 0.55 * rippleRim * sharpRim + glow;
+	c += (1.0 - c) * rimColor * clamp(spec, 0.0, 1.0);
+
+	// optional dark hairline just inside the edge
+	if (u_GlassRim.z > 0.001)
+		c *= 1.0 - u_GlassRim.z * (1.0 - smoothstep(0.0, 1.5, -d));
 
 	// premultiplied, by the shape's coverage, at the 2D's scale
 	gl_FragColor = vec4(clamp(c, 0.0, 1.0) * u_ColorScale, 1.0) * coverage * u_Color;

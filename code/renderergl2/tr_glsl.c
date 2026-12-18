@@ -1628,8 +1628,6 @@ static void GLSL_InitPrograms(qboolean submitting, int startTime)
 		// a glass filter's passes, apart from the other filters', which
 		// keep their short program; without it, no glass filters
 		optionalProgram = qtrue;
-		Q_strcat(extradefines, 1024, va("#define GLASS2D_SQUEEZE %f\n#define GLASS2D_CORNER %f\n", GLASS2D_SQUEEZE,
-			GLASS2D_CORNER));
 		if (GLSL_InitGPUShader(&tr.ui2dGlassShader, "ui2dglass", attribs, qtrue, extradefines, qtrue, fallbackShader_ui2dfilter_vp, fallbackShader_ui2dglass_fp))
 		{
 			GLSL_InitUniforms(&tr.ui2dGlassShader);

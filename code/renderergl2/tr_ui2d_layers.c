@@ -85,8 +85,8 @@ static struct {
 
 // and ui2dglass's
 static struct {
-	GLint	pass, colorScale, box, radii, rim, light, darkColor, lightColor, tint, mode, glow, deform, invTargetRes,
-			stateMap, screenMap, stateCoord, smoothing, start;
+	GLint	pass, colorScale, box, radii, rim, optics, spec, light, darkColor, lightColor, tint, mode, glow, deform,
+			hover, ripple, invTargetRes, stateMap, screenMap, stateCoord, smoothing, start;
 } glassUniforms;
 
 // ui2dfilter's u_FilterMode
@@ -251,6 +251,8 @@ void R_InitLayers2D( void ) {
 	glassUniforms.box = qglGetUniformLocation( program, "u_GlassBox" );
 	glassUniforms.radii = qglGetUniformLocation( program, "u_GlassRadii" );
 	glassUniforms.rim = qglGetUniformLocation( program, "u_GlassRim" );
+	glassUniforms.optics = qglGetUniformLocation( program, "u_GlassOptics" );
+	glassUniforms.spec = qglGetUniformLocation( program, "u_GlassSpec" );
 	glassUniforms.light = qglGetUniformLocation( program, "u_GlassLight" );
 	glassUniforms.darkColor = qglGetUniformLocation( program, "u_GlassDarkColor" );
 	glassUniforms.lightColor = qglGetUniformLocation( program, "u_GlassLightColor" );
@@ -258,6 +260,8 @@ void R_InitLayers2D( void ) {
 	glassUniforms.mode = qglGetUniformLocation( program, "u_GlassMode" );
 	glassUniforms.glow = qglGetUniformLocation( program, "u_GlassGlow" );
 	glassUniforms.deform = qglGetUniformLocation( program, "u_GlassDeform" );
+	glassUniforms.hover = qglGetUniformLocation( program, "u_GlassHover" );
+	glassUniforms.ripple = qglGetUniformLocation( program, "u_GlassRipple" );
 	glassUniforms.invTargetRes = qglGetUniformLocation( program, "u_InvTargetRes" );
 	glassUniforms.stateMap = qglGetUniformLocation( program, "u_GlassStateMap" );
 	glassUniforms.screenMap = qglGetUniformLocation( program, "u_GlassScreenMap" );
@@ -742,13 +746,8 @@ static int RB_CompositeReach2D( const layer2DCommand_t *cmd ) {
 			spread += f->params[0] * 3;
 		} else if ( f->kind == FILTER2D_DROP_SHADOW ) {
 			spread += f->params[6] * 3 + MAX( fabsf( f->params[4] ), fabsf( f->params[5] ) );
-		} else if ( f->kind == FILTER2D_GLASS && ( cmd->state.flags & TRIS2D_CLIPSHAPE ) ) {
-			float	rim, mirror;
-
-			// its mirror, from past the shape's box across or down
-			R_GlassLimits2D( f, cmd->state.clipShape, &rim, &mirror );
-			spread += mirror / GLASS2D_MIRROR * GLASS2D_REACH;
 		}
+		// FILTER2D_GLASS refracts strictly inward within the pane's shape, adding no exterior reach
 	}
 	return (int)ceilf( MIN( spread, (float)( ui2dLayers.width + ui2dLayers.height ) ) );
 }
@@ -1025,7 +1024,7 @@ static void RB_GlassState2D( const layer2DCommand_t *cmd, const filter2D_t *glas
 	const float	*glow = cmd->glassGlow, *m = cmd->glassDeform;
 	int			s = glass->glassState, width = MAX_FILTERS2D, frame = ui2dLayers.glassFrame + 1;
 	target2D_t	*before = RB_GlassStates2D( 0 ), *now = RB_GlassStates2D( 1 );
-	float		shape[8], rim, mirror, dt = ui2dLayers.glassDt, det = m[0] * m[3] - m[1] * m[2];
+	float		shape[8], rim, elevation, bevelHeight, effIor, effDisp, dt = ui2dLayers.glassDt, det = m[0] * m[3] - m[1] * m[2];
 	vec4_t		verts[4], white = { 1, 1, 1, 1 };
 	vec2_t		texCoords[4] = { { 0, 1 }, { 1, 1 }, { 1, 0 }, { 0, 0 } };
 
@@ -1043,13 +1042,17 @@ static void RB_GlassState2D( const layer2DCommand_t *cmd, const filter2D_t *glas
 	}
 	ui2dLayers.glassDrawn = frame;
 	RB_ShapeRowsUp2D( cmd->state.clipShape, ui2dLayers.height, shape );
-	R_GlassLimits2D( glass, cmd->state.clipShape, &rim, &mirror );
+	R_GlassLimits2D( glass, cmd->state.clipShape, &rim, &elevation, &bevelHeight );
+	effIor = 1.0f + ( p[GLASS2D_IOR] - 1.0f ) * p[GLASS2D_REFRACTION];
+	effDisp = p[GLASS2D_DISPERSION] * p[GLASS2D_REFRACTION];
 
 	GLSL_BindProgram( &tr.ui2dGlassShader );
 	qglUniform1f( glassUniforms.colorScale, tr.frameLight );
 	qglUniform4fv( glassUniforms.box, 1, shape );
 	qglUniform4fv( glassUniforms.radii, 1, shape + 4 );
-	qglUniform4f( glassUniforms.rim, rim, mirror, p[GLASS2D_HIGHLIGHT], p[GLASS2D_EDGE] );
+	qglUniform3f( glassUniforms.rim, rim, p[GLASS2D_HIGHLIGHT], p[GLASS2D_EDGE] );
+	qglUniform4f( glassUniforms.optics, p[GLASS2D_BEVEL_POWER], effIor, elevation, bevelHeight );
+	qglUniform4f( glassUniforms.spec, p[GLASS2D_PERIMETER], p[GLASS2D_RIM_STROKE], effDisp, cmd->glassLift );
 	qglUniform2f( glassUniforms.light, p[GLASS2D_LIGHT_X], p[GLASS2D_LIGHT_Y] );
 	qglUniform3f( glassUniforms.darkColor, p[GLASS2D_DARK_COLOR], p[GLASS2D_DARK_COLOR + 1], p[GLASS2D_DARK_COLOR + 2] );
 	qglUniform3f( glassUniforms.lightColor, p[GLASS2D_LIGHT_COLOR], p[GLASS2D_LIGHT_COLOR + 1], p[GLASS2D_LIGHT_COLOR + 2] );
@@ -1057,6 +1060,10 @@ static void RB_GlassState2D( const layer2DCommand_t *cmd, const filter2D_t *glas
 	qglUniform1i( glassUniforms.mode, (int)p[GLASS2D_TINT] );
 	// rows up, as the shape's
 	qglUniform4f( glassUniforms.glow, glow[0], ui2dLayers.height - glow[1], glow[2], glow[3] );
+	qglUniform4f( glassUniforms.hover, cmd->glassHover[0], ui2dLayers.height - cmd->glassHover[1], cmd->glassHover[2],
+		cmd->glassHover[3] );
+	qglUniform4f( glassUniforms.ripple, cmd->glassRipple[0], ui2dLayers.height - cmd->glassRipple[1], cmd->glassRipple[2],
+		cmd->glassRipple[3] );
 	// the deformation's inverse, rows up, which takes a pixel back to where
 	// it lies on the shape
 	qglUniform4f( glassUniforms.deform, m[3] / det, m[1] / det, m[2] / det, m[0] / det );

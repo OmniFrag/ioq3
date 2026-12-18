@@ -71,6 +71,9 @@ static struct {
 static qboolean	store2DOpen;	// between the renderer's start and its stop
 static float	glassGlow[4];	// SetGlassGlow2D's
 static float	glassDeform[4] = { 1, 0, 0, 1 };	// SetGlassDeform2D's
+static float	glassHover[4] = { 0, 0, 1, 0 };
+static float	glassRipple[4] = { 0, 0, 0, 0 };
+static float	glassLift;
 static int		glassMade;		// the glass filters made, for their serials
 static int		layerDepth;		// the layers the front end has pushed this frame
 static int		geometryBytes;	// the vertexes and indexes kept, of MAX_GEOMETRY2D_BYTES
@@ -182,6 +185,7 @@ void R_InitStore2D( void ) {
 	Com_Memset( glassGlow, 0, sizeof( glassGlow ) );
 	glassGlow[2] = 1;
 	R_SetGlassDeform2D( NULL );
+	R_SetGlassInteract2D( NULL, NULL, 0 );
 	// the new stencil holds anything: the first mask clears it
 	clipOn = qfalse;
 	clipValue = 0xff;
@@ -974,6 +978,9 @@ void R_CompositeLayers2D( int source, int destination, int blendMode, const int 
 	}
 	Com_Memcpy( cmd->glassGlow, glassGlow, sizeof( glassGlow ) );
 	Com_Memcpy( cmd->glassDeform, glassDeform, sizeof( glassDeform ) );
+	Com_Memcpy( cmd->glassHover, glassHover, sizeof( glassHover ) );
+	Com_Memcpy( cmd->glassRipple, glassRipple, sizeof( glassRipple ) );
+	cmd->glassLift = glassLift;
 	if ( state ) {
 		cmd->state = *state;
 	} else {
@@ -1048,8 +1055,8 @@ int R_CreateMaskFilter2D( int texture, int x, int y ) {
 R_CreateGlassFilter2D
 
 A glass once its numbers are checked, each clamped to its range (glass2D_t);
-its handle names its state too. What keeps the glass fair is the clamps
-here and R_GlassLimits2D, as nothing else reaches the shader
+its handle names its state too. Optional optical fields left at 0 take their
+convex Snell defaults
 ===============
 */
 int R_CreateGlassFilter2D( const glass2D_t *glass ) {
@@ -1065,11 +1072,13 @@ int R_CreateGlassFilter2D( const glass2D_t *glass ) {
 	if ( !caps.glass ) {
 		return 0;
 	}
-	if ( !isfinite( glass->rimWidth ) || !isfinite( glass->refraction ) || !isfinite( glass->lightAngle ) ||
-		!isfinite( glass->highlight ) || !isfinite( glass->edge ) || !isfinite( glass->tintMin ) ||
-		!isfinite( glass->tintMax ) || !isfinite( glass->darkGoal ) || !isfinite( glass->lightGoal ) ||
-		!isfinite( glass->smoothing ) || !isfinite( glass->release ) || !isfinite( glass->fade ) ||
-		!isfinite( glass->rise ) ) {
+	if ( !isfinite( glass->rimWidth ) || !isfinite( glass->refraction ) || !isfinite( glass->bevelPower ) ||
+		!isfinite( glass->ior ) || !isfinite( glass->elevation ) || !isfinite( glass->bevelHeight ) ||
+		!isfinite( glass->dispersion ) || !isfinite( glass->lightAngle ) || !isfinite( glass->highlight ) ||
+		!isfinite( glass->perimeter ) || !isfinite( glass->rimStroke ) || !isfinite( glass->edge ) ||
+		!isfinite( glass->tintMin ) || !isfinite( glass->tintMax ) || !isfinite( glass->darkGoal ) ||
+		!isfinite( glass->lightGoal ) || !isfinite( glass->smoothing ) || !isfinite( glass->release ) ||
+		!isfinite( glass->fade ) || !isfinite( glass->rise ) ) {
 		ri.Printf( PRINT_WARNING, "CreateGlassFilter2D: a number that isn't one\n" );
 		return 0;
 	}
@@ -1083,12 +1092,19 @@ int R_CreateGlassFilter2D( const glass2D_t *glass ) {
 	}
 	slot->filter.kind = FILTER2D_GLASS;
 	p = slot->filter.params;
-	p[GLASS2D_RIM] = Com_Clamp( 0, 96, glass->rimWidth );
+	p[GLASS2D_RIM] = Com_Clamp( 0, 192, glass->rimWidth );
 	p[GLASS2D_REFRACTION] = Com_Clamp( 0, 1, glass->refraction );
+	p[GLASS2D_BEVEL_POWER] = glass->bevelPower > 0 ? Com_Clamp( 1.5f, 6, glass->bevelPower ) : GLASS2D_DEFAULT_POWER;
+	p[GLASS2D_IOR] = glass->ior > 0 ? Com_Clamp( 1, 2, glass->ior ) : GLASS2D_DEFAULT_IOR;
+	p[GLASS2D_ELEVATION] = Com_Clamp( 0, 256, glass->elevation );
+	p[GLASS2D_BEVEL_HEIGHT] = Com_Clamp( 0, 256, glass->bevelHeight );
+	p[GLASS2D_DISPERSION] = Com_Clamp( 0, 0.25f, glass->dispersion );
 	// clockwise from up, as rows going up have it
 	p[GLASS2D_LIGHT_X] = sinf( glass->lightAngle );
 	p[GLASS2D_LIGHT_Y] = cosf( glass->lightAngle );
 	p[GLASS2D_HIGHLIGHT] = Com_Clamp( 0, 1, glass->highlight );
+	p[GLASS2D_PERIMETER] = Com_Clamp( 0, 1, glass->perimeter );
+	p[GLASS2D_RIM_STROKE] = glass->rimStroke > 0 ? Com_Clamp( 0.25f, 8, glass->rimStroke ) : GLASS2D_DEFAULT_STROKE;
 	p[GLASS2D_EDGE] = Com_Clamp( 0, 1, glass->edge );
 	p[GLASS2D_TINT] = glass->tint;
 	for ( i = 0; i < 3; i++ ) {
@@ -1160,37 +1176,52 @@ void R_SetGlassDeform2D( const float *deform ) {
 
 /*
 ===============
-R_GlassLimits2D
+R_SetGlassInteract2D
 
-A glass's band and mirror, in pixels, for a shape (draw2DState_t's clip
-shape): the band no wider than a quarter of the shape's shorter side, so
-what it reads of the inside stays well inside the shape, and its outer m,
-the mirror, refraction times GLASS2D_MIRROR of it. At depth t from the
-edge, the band
-(b wide) shows what's at depth s(t), below 0 outside:
-
-  t < m:	s = -GLASS2D_SQUEEZE * t, what's within GLASS2D_SQUEEZE times
-			the mirror outside the edge, mirrored in
-  t >= m:	s = t - m ((b - t) / (b - m))^3, the inside from the edge at m
-			to the face at b
-
-The mirror's slope is -GLASS2D_SQUEEZE, and the rest's 1 + 3m (b - t)^2 /
-(b - m)^3: more than 3 next to the mirror at refraction 1, falling to 1 at
-the face, which meets the band without a crease. So nothing in the band is
-drawn larger than it is. Along the band, at a rounded corner, what's read
-further out lies on a longer arc, so it's squeezed there too. Around a
-corner the mirror widens, m times 1 + (GLASS2D_CORNER - 1) sin 2a for the
-normal's angle a: as m varies, so does what a pixel reads along the band,
-by m' ((b - t) / (b - m))^3 at most, which falls toward the face as the
-cube of the depth left, faster than the squeeze across the band (its
-square) and along the arc (its cube, and a pixel on) leave room for it, so
-the corner enlarges nothing either. The band's own width doesn't widen
-round a corner: its shear would reach the face, where nothing is squeezed
+Dynamic per-composite glass interaction: live hover rim light & caustic glint,
+click-origin refractive ripple, and optical elevation lift
 ===============
 */
-void R_GlassLimits2D( const filter2D_t *glass, const float shape[8], float *rim, float *mirror ) {
-	*rim = MIN( glass->params[GLASS2D_RIM], 0.25f * MIN( shape[2], shape[3] ) );
-	*mirror = glass->params[GLASS2D_REFRACTION] * GLASS2D_MIRROR * *rim;
+void R_SetGlassInteract2D( const float *hover, const float *ripple, float lift ) {
+	if ( hover && isfinite( hover[0] ) && isfinite( hover[1] ) && isfinite( hover[2] ) && isfinite( hover[3] ) ) {
+		glassHover[0] = hover[0];
+		glassHover[1] = hover[1];
+		glassHover[2] = MAX( hover[2], 1.0f );
+		glassHover[3] = Com_Clamp( 0.0f, 1.0f, hover[3] );
+	} else {
+		glassHover[0] = glassHover[1] = glassHover[3] = 0.0f;
+		glassHover[2] = 1.0f;
+	}
+	if ( ripple && isfinite( ripple[0] ) && isfinite( ripple[1] ) && isfinite( ripple[2] ) && isfinite( ripple[3] ) ) {
+		glassRipple[0] = ripple[0];
+		glassRipple[1] = ripple[1];
+		glassRipple[2] = MAX( ripple[2], 0.0f );
+		glassRipple[3] = Com_Clamp( 0.0f, 1.0f, ripple[3] );
+	} else {
+		glassRipple[0] = glassRipple[1] = glassRipple[2] = glassRipple[3] = 0.0f;
+	}
+	glassLift = isfinite( lift ) ? Com_Clamp( 0.0f, 1.5f, lift ) : 0.0f;
+}
+
+/*
+===============
+R_GlassLimits2D
+
+A glass's convex bevel width, optical elevation, and bevel thickness in pixels
+for a shape (draw2DState_t's clip shape). The bevel clamps to half the shape's
+shorter side so pills and circles form smooth domes; elevation and thickness
+default proportionally to rim width and scale down with it on small shapes
+===============
+*/
+void R_GlassLimits2D( const filter2D_t *glass, const float shape[8], float *rim, float *elevation, float *bevelHeight ) {
+	const float	*p = glass->params;
+	float		wantRim = p[GLASS2D_RIM];
+	float		effRim = MIN( wantRim, 0.5f * MIN( shape[2], shape[3] ) );
+	float		scale = wantRim > 0 ? effRim / wantRim : 1;
+
+	*rim = effRim;
+	*elevation = p[GLASS2D_ELEVATION] > 0 ? p[GLASS2D_ELEVATION] * scale : GLASS2D_ELEVATION_RATIO * effRim;
+	*bevelHeight = p[GLASS2D_BEVEL_HEIGHT] > 0 ? p[GLASS2D_BEVEL_HEIGHT] * scale : GLASS2D_BEVEL_RATIO * effRim;
 }
 
 /*

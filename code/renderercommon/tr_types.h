@@ -196,19 +196,26 @@ typedef enum {
 } glassTint2D_t;
 
 // A glass filter (CreateGlassFilter2D): the last of a composite's filters,
-// drawn within its clip shape (TRIS2D_CLIPSHAPE). What the filters before
-// it made is never drawn larger than it is: the face shows its own place,
-// and a band at the rim shows what's just outside the edge mirrored in,
-// then the inside squeezed toward the edge. In the band, a highlight lit
-// from lightAngle and a dark hairline at the edge; over it all a tint, as
-// much as brings the backdrop's brightness to a goal, smoothed from frame
-// to frame on the GPU
+// drawn within its clip shape (TRIS2D_CLIPSHAPE). The face reads its own
+// place; a convex bevel at the rim refracts rays inward by Snell's law
+// through a superellipse profile h(u) = (1 - (1 - u)^p)^(1/p), with optional
+// RGB chromatic dispersion, clamped inside the pane. A directional rim
+// highlight, continuous perimeter Fresnel, and optional hairline sit at the
+// edge; over it all a tint, as much as brings the backdrop's brightness to a
+// goal, smoothed from frame to frame on the GPU
 typedef struct {
-	float			rimWidth;		// the band, in pixels: 0 to 96, and a quarter of the shape's shorter side at most
-	float			refraction;		// how much of the band mirrors what's outside, 0 to 1 of the most (GLASS2D_MIRROR)
+	float			rimWidth;		// the bevel's width, in pixels: 0 to 192, clamped to half the shorter side
+	float			refraction;		// refraction strength, 0 (flat) to 1 (full IOR and dispersion)
+	float			bevelPower;		// superellipse exponent p, 1.5 to 6 (0 for default 3.5)
+	float			ior;			// refractive index, 1 to 2 (0 for default 1.45)
+	float			elevation;		// optical standoff above the backdrop, pixels, 0 to 256 (0 for 2.18 * rimWidth)
+	float			bevelHeight;	// bevel thickness, pixels, 0 to 256 (0 for 1.27 * rimWidth)
+	float			dispersion;		// chromatic IOR spread at the bevel, 0 to 0.25
 	float			lightAngle;		// where the light comes from, radians clockwise from up
-	float			highlight;		// the rim's highlight, 0 to 1
-	float			edge;			// the dark hairline, 0 to 1
+	float			highlight;		// the rim's directional highlight, 0 to 1
+	float			perimeter;		// continuous Fresnel rim floor around off-axis edges, 0 to 1
+	float			rimStroke;		// specular rim core width, pixels, 0.25 to 8 (0 for default 1)
+	float			edge;			// optional dark inner hairline, 0 to 1
 	glassTint2D_t	tint;
 	byte			darkColor[3], lightColor[3];	// the tints
 	float			tintMin, tintMax;		// how much of the tint, 0 to 1
